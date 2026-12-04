@@ -15,9 +15,9 @@ spec:
       containers:
         - name: k6
           image: grafana/k6:0.54.0
-          args: ["run", "--summary-export=/tmp/summary.json", "/scripts/lunch-rush.js"]
+          args: ["run", "/scripts/lunch-rush.js"]
           env:
-            - {name: PROFILE, value: lunch}
+            - {name: PROFILE, value: quick}
             - {name: BASE_URL, value: "http://nusakas-api.nusakas.svc.cluster.local"}
           resources:
             requests: {cpu: 500m, memory: 256Mi}

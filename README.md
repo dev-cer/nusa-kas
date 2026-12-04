@@ -38,40 +38,38 @@ kubectl delete namespace nusakas                  # lalu hapus cluster dari port
 
 Yang dibutuhkan di laptop hanya `git` dan `kubectl` (v1.21+ sudah termasuk `-k`/kustomize). Tidak perlu Docker atau Go, karena image sudah tersedia di `ghcr.io/dev-cer/nusa-kas:latest` (pastikan package sudah **Public**, lihat langkah 0).
 
-## Rekam bagian terminal dengan asciinema
+## Rekam video (terminal + UI)
 
-Bagian UI (portal Civo, kasir, dashboard) direkam dengan screen recorder biasa. Bagian terminal direkam dengan `scripts/demo.sh`, yang mengetik perintah dengan efek ketik dan memberi komentar di tiap langkah. asciinema tidak berjalan native di Windows, jadi pakai **WSL (Ubuntu)**.
+Bagian UI (portal Civo, kasir, dashboard) direkam dengan screen recorder biasa. Bagian terminal direkam dengan `scripts/demo.sh` lewat asciinema di **WSL (Ubuntu)**. Secara default skrip memakai **mode awam** (`AWAM=1`): banner "LANGKAH x dari 7", kalimat "✓ Artinya: …", panel pemantauan sederhana, kotak hasil, dan perbandingan SEBELUM vs SESUDAH. Untuk audiens DevOps, pakai `AWAM=0`.
 
-**Persiapan WSL (sekali saja):**
+**Persiapan WSL (sekali saja):** dari PowerShell `git pull`, lalu `wsl -d Ubuntu`, lalu:
 ```bash
-sudo apt update && sudo apt install -y asciinema git curl
-curl -LO "https://dl.k8s.io/release/$(curl -Ls https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
-sudo install -m 0755 kubectl /usr/local/bin/kubectl && rm kubectl
-cd /mnt/c/Users/<USER>/Documents/nusa-kas && git pull
+cd /mnt/c/Users/<USER>/Documents/nusa-kas
+bash scripts/setup-wsl.sh
 ```
+
+**Agar alamat terlihat nyata di browser (opsional, disarankan):** buat A record, misalnya `nusakas-demo.arupacloud.com` → IP LoadBalancer (lihat dengan `bash scripts/demo.sh url`), lalu jalankan semua segmen dengan `DEMO_HOST=nusakas-demo.arupacloud.com`. Terminal dan browser akan menampilkan nama domain, bukan IP, sehingga tidak perlu blur.
 
 **Urutan take (UI ↔ terminal):**
 
 | # | Rekam di | Aksi |
 |---|---|---|
 | 1 | UI | Portal Civo → buat cluster `nusa-kas` (JKT1) sampai Active → **Download kubeconfig** |
-| 2 | Terminal | `asciinema rec -i 2 --overwrite casts/01-start.cast -c "bash scripts/demo.sh start"`: kubeconfig → `git clone` → deploy BEFORE → URL akses |
-| 3 | UI | Buka kasir dan dashboard; portal → **Load Balancers** (blur IP di editor video atau pakai F11 untuk menyembunyikan address bar) |
-| 4 | Terminal + UI | `asciinema rec -i 2 --overwrite casts/02-load-before.cast -c "bash scripts/demo.sh load"`; sambil berjalan, rekam dashboard (1 pod API, transaksi tersendat) |
-| 5 | Terminal | `asciinema rec -i 2 --overwrite casts/03-after.cast -c "bash scripts/demo.sh after"` |
-| 6 | Terminal + UI | `asciinema rec -i 2 --overwrite casts/04-load-after.cast -c "bash scripts/demo.sh load"`; saat muncul *Pod Pending*, rekam portal → **Node pools** → tambah node; rekam dashboard saat pod bertambah |
-| 7 | Terminal | Take ulang dari awal: `bash scripts/demo.sh reset` |
-
-**Penyamaran IP:** secara default (`MASK_IP=1`) semua alamat IPv4 di output terminal diganti `xxx.xxx.xxx.xxx`, termasuk node, pod, service, external IP LoadBalancer, dan URL akses. Penyamaran ini tidak berlaku untuk browser, jadi IP di address bar perlu di-blur saat editing atau disembunyikan dengan mode layar penuh (F11). Untuk latihan tanpa penyamaran: `MASK_IP=0 bash scripts/demo.sh start`.
-
-**Clone:** `start` dan `clone` meng-clone ulang repo ke `~/nusakas-demo/nusa-kas` (folder di-reset setiap kali), lalu deploy dari folder hasil clone tersebut. Segmen berikutnya (`load`, `after`) otomatis bekerja di folder itu.
+| 2 | Terminal | `asciinema rec -i 2 --overwrite casts/01-start.cast -c "bash scripts/demo.sh start"`: Langkah 1–4 (kubeconfig → `git clone` → pasang aplikasi → alamat akses) |
+| – | *Jangan direkam* | `bash scripts/demo.sh url`: menampilkan alamat asli dan membuka kasir + dashboard di browser Windows |
+| 3 | UI | Browser: kasir (buat 1–2 transaksi, termasuk "QRIS simulasi") dan dashboard; portal → **Load Balancers**. Tekan F11 kalau tidak memakai `DEMO_HOST` |
+| 4 | Terminal + UI | `asciinema rec -i 2 --overwrite casts/02-load-before.cast -c "bash scripts/demo.sh load"`: Langkah 5. Sambil berjalan, rekam dashboard: 1 kasir, antrean pembayaran menumpuk |
+| 5 | Terminal | `asciinema rec -i 2 --overwrite casts/03-after.cast -c "bash scripts/demo.sh after"`: Langkah 6 |
+| 6 | Terminal + UI | `asciinema rec -i 2 --overwrite casts/04-load-after.cast -c "bash scripts/demo.sh load"`: Langkah 7. Saat muncul **"Server penuh"**, rekam portal → **Node pools** → tambah node; rekam dashboard saat kartu "Pod aktif" bertambah. Di akhir tampil kotak **SEBELUM vs SESUDAH** |
+| 7 | – | Take ulang: `bash scripts/demo.sh reset`, lalu mulai lagi dari #2 |
 
 Catatan:
-- `connect` otomatis mengambil file `*kubeconfig*` terbaru dari folder Downloads Windows, menyalinnya ke `~/.kube/nusa-kas.yaml`, lalu menolak file yang kosong (tanpa context). Path lain: `KUBECONFIG_SRC=/mnt/c/.../file bash scripts/demo.sh connect`.
-- Profil k6 default untuk rekaman adalah `quick` (±3 menit). Untuk demo panjang: `PROFILE=lunch bash scripts/demo.sh load`.
-- Tempo: `TYPE_SPEED=0.04 PAUSE=2` untuk lebih lambat. `-i 2` memangkas jeda diam lebih dari 2 detik di rekaman.
-- Putar ulang: `asciinema play casts/02-before.cast`. Jadikan GIF/video untuk editing dengan [agg](https://github.com/asciinema/agg): `agg casts/02-before.cast 02-before.gif`.
-- File `.cast` berisi semua output terminal. Skrip tidak mencetak isi kubeconfig, tetapi tetap periksa sebelum dibagikan.
+- **Penyamaran IP** (`MASK_IP=1`, default): setiap digit IP diganti `x` dengan panjang yang sama, sehingga kolom tabel tetap rata. URL akses ditampilkan sebagai `xxx.xxx.xxx.xxx` atau `DEMO_HOST`. Alamat asli disimpan di `~/nusakas-demo/akses.txt`.
+- `connect` mengambil `*kubeconfig*` terbaru dari folder Downloads Windows dan menampilkannya sebagai `~/Downloads/…` (nama user Windows tidak terekam). File kubeconfig yang kosong ditolak dengan pesan yang jelas.
+- `start` dan `clone` meng-clone ulang repo ke `~/nusakas-demo/nusa-kas` di setiap take; segmen berikutnya bekerja di folder itu.
+- Profil k6 default `quick` (±3 menit, puncak 250 outlet virtual). `-i 2` memangkas jeda diam di rekaman sehingga panel pemantauan tetap padat.
+- Tempo: `TYPE_SPEED=0.05 PAUSE=2.5` untuk lebih lambat. Putar ulang: `asciinema play casts/01-start.cast`. Konversi ke GIF/MP4 untuk editing dengan [agg](https://github.com/asciinema/agg).
+- File `.cast` menyimpan semua output terminal. Skrip tidak mencetak isi kubeconfig, tetapi tetap periksa sebelum dibagikan. Jangan merekam output segmen `url`.
 
 ## Arsitektur
 
@@ -185,10 +183,11 @@ Kasir tetap bisa checkout selama rollout berkat `maxUnavailable: 0`, readiness p
 | Profil | VU puncak | Durasi | Kegunaan |
 |---|---|---|---|
 | `smoke` | 10 | 30 dtk | Cek cepat setelah deploy |
-| `lunch` (default) | 250 | ±7 menit | Demo utama |
+| `quick` (default) | 250 | ±3 menit | Rekaman video |
+| `lunch` | 250 | ±7 menit | Demo panjang |
 | `peak` | 400 | ±5 menit | Memicu penambahan node |
 
-Ganti profil: edit `PROFILE` di `k6/job.yaml`, atau jalankan dari laptop:
+Ganti profil: `PROFILE=lunch bash scripts/demo.sh load`, atau jalankan dari laptop:
 `k6 run -e BASE_URL=http://<EXTERNAL-IP> -e PROFILE=smoke k6/lunch-rush.js`
 
 ## 4. Konfigurasi (env)

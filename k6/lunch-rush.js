@@ -1,12 +1,12 @@
 // Simulasi "jam makan siang": ratusan outlet melakukan checkout bersamaan.
-// Profil: PROFILE=smoke | quick (±3 menit, untuk rekaman) | lunch (default) | peak
+// Profil: PROFILE=smoke | quick (default, ±3 menit) | lunch (±7 menit) | peak
 // Jalankan lokal:  k6 run -e BASE_URL=http://<IP-LB> k6/lunch-rush.js
 // Jalankan di cluster: kubectl apply -k k6   (lihat README)
 import http from "k6/http";
 import { check, sleep } from "k6";
 
 const BASE = __ENV.BASE_URL || "http://nusakas-api.nusakas.svc.cluster.local";
-const PROFILE = __ENV.PROFILE || "lunch";
+const PROFILE = __ENV.PROFILE || "quick";
 
 const profiles = {
   smoke: [{ duration: "30s", target: 10 }],
@@ -30,7 +30,7 @@ const profiles = {
 };
 
 export const options = {
-  scenarios: { lunch_rush: { executor: "ramping-vus", startVUs: 0, stages: profiles[PROFILE] || profiles.lunch, gracefulRampDown: "10s" } },
+  scenarios: { lunch_rush: { executor: "ramping-vus", startVUs: 0, stages: profiles[PROFILE] || profiles.quick, gracefulRampDown: "10s" } },
   thresholds: { http_req_failed: ["rate<0.01"], "http_req_duration{name:checkout}": ["p(95)<1000"] },
   summaryTrendStats: ["avg", "p(90)", "p(95)", "max"],
 };
@@ -56,4 +56,41 @@ export default function () {
     check(wh, { "webhook 202": (r) => r.status === 202 });
   }
   sleep(1 + Math.random() * 2); // jeda antar transaksi di satu outlet
+}
+
+// Ringkasan ringkas + baris mesin (NUSAKAS_SUMMARY) yang dibaca scripts/demo.sh.
+export function handleSummary(data) {
+  const m = data.metrics;
+  const val = (name, key) => (m[name] && m[name].values ? m[name].values[key] : undefined);
+  const reqs = val("http_reqs", "count") || 0;
+  const rps = val("http_reqs", "rate") || 0;
+  const failedRate = val("http_req_failed", "rate") || 0;
+  const failed = val("http_req_failed", "passes") || 0; // "passes" = request yang gagal
+  const p95 = val("http_req_duration{name:checkout}", "p(95)") ?? val("http_req_duration", "p(95)") ?? 0;
+  const avg = val("http_req_duration{name:checkout}", "avg") ?? 0;
+  const checks = val("checks", "rate") ?? 0;
+  const iters = val("iterations", "count") || 0;
+  const vusMax = val("vus_max", "max") || 0;
+  let thresholdsOk = true;
+  for (const k in m) {
+    if (m[k].thresholds) for (const t in m[k].thresholds) if (!m[k].thresholds[t].ok) thresholdsOk = false;
+  }
+  const s = {
+    profile: PROFILE, reqs, rps: +rps.toFixed(1), p95_ms: Math.round(p95), avg_ms: Math.round(avg),
+    failed, failed_pct: +(failedRate * 100).toFixed(2), checks_pct: +(checks * 100).toFixed(2),
+    iterations: iters, vus_max: vusMax, thresholds_ok: thresholdsOk,
+  };
+  const txt = [
+    "",
+    `NusaKas lunch-rush · profil ${PROFILE}`,
+    `  outlet (VU) puncak : ${vusMax}`,
+    `  request total      : ${reqs} (${s.rps}/s)`,
+    `  checkout p95       : ${s.p95_ms} ms (rata-rata ${s.avg_ms} ms)`,
+    `  request gagal      : ${s.failed_pct}% (${failed} dari ${reqs})`,
+    `  checks sukses      : ${s.checks_pct}%`,
+    `  threshold          : ${thresholdsOk ? "LULUS" : "GAGAL"} (gagal < 1%, p95 checkout < 1000 ms)`,
+    `NUSAKAS_SUMMARY ${JSON.stringify(s)}`,
+    "",
+  ].join("\n");
+  return { stdout: txt };
 }

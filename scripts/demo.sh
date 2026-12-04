@@ -6,15 +6,24 @@
 #   connect  : pakai kubeconfig hasil "Download kubeconfig" dari portal Civo
 #   clone    : git clone repo ke folder kerja demo
 #   before   : deploy versi BEFORE (1 replika, CPU 100m)
-#   load     : load test jam makan siang (k6 Job di dalam cluster JKT1)
+#   load     : simulasi jam makan siang (k6 Job di dalam cluster JKT1)
 #   after    : deploy versi AFTER (right-sized, HPA, PDB)
 #   all      : connect → clone → before → load → after → load
 #   reset    : hapus namespace nusakas (untuk take ulang)
+#   url      : (jangan direkam) tampilkan URL asli + buka browser untuk rekaman UI
 #
-# Contoh:  asciinema rec -i 2 casts/02-before.cast -c "bash scripts/demo.sh before"
-# Env opsional: PROFILE=quick|smoke|lunch|peak  KUBECONFIG_SRC=/path/file  TYPE_SPEED=0.025  PAUSE=1.2
-#               MASK_IP=1 (default, semua IPv4 disamarkan)  WORKDIR=~/nusakas-demo
+# Contoh:  asciinema rec -i 2 casts/01-start.cast -c "bash scripts/demo.sh start"
+#
+# Env opsional:
+#   AWAM=1        (default) penjelasan bahasa awam, banner langkah, ringkasan sederhana; AWAM=0 = mode teknis
+#   MASK_IP=1     (default) semua IPv4 di output disamarkan; MASK_IP=0 untuk latihan
+#   PROFILE=quick (default) | smoke | lunch | peak
+#   TYPE_SPEED, PAUSE  tempo efek ketik dan jeda (default lebih lambat di mode awam)
+#   DEMO_HOST=nusakas-demo.example.com  nama domain (A record → IP LoadBalancer) yang ditampilkan sebagai URL
+#   KUBECONFIG_SRC=/path/file   WORKDIR=~/nusakas-demo
 set -euo pipefail
+export LC_ALL="${LC_ALL:-C.UTF-8}"
+
 SCRIPT_REPO="$(cd "$(dirname "$0")/.." && pwd)"
 WORKDIR="${WORKDIR:-$HOME/nusakas-demo}"
 REPO_URL="${REPO_URL:-https://github.com/dev-cer/nusa-kas.git}"
@@ -22,22 +31,63 @@ REPO_URL="${REPO_URL:-https://github.com/dev-cer/nusa-kas.git}"
 if [[ -d "$WORKDIR/nusa-kas/k8s" ]]; then cd "$WORKDIR/nusa-kas"; else cd "$SCRIPT_REPO"; fi
 
 NS=nusakas
-KCFG="${KCFG:-$HOME/.kube/nusa-kas.yaml}"
-PROFILE="${PROFILE:-quick}"
-TYPE_SPEED="${TYPE_SPEED:-0.025}"
-PAUSE="${PAUSE:-1.2}"
+KCFG="$HOME/.kube/nusa-kas.yaml"
+AWAM="${AWAM:-1}"
 MASK_IP="${MASK_IP:-1}"
+PROFILE="${PROFILE:-quick}"
+DEMO_HOST="${DEMO_HOST:-}"
+if [[ "$AWAM" == 1 ]]; then
+  TYPE_SPEED="${TYPE_SPEED:-0.035}"; PAUSE="${PAUSE:-1.8}"
+else
+  TYPE_SPEED="${TYPE_SPEED:-0.025}"; PAUSE="${PAUSE:-1.2}"
+fi
+TOTAL_STEPS=7
 
-C_CMT=$'\e[1;36m'; C_CMD=$'\e[1;32m'; C_DIM=$'\e[2m'; C_WARN=$'\e[1;33m'; C_RST=$'\e[0m'
+C_CMT=$'\e[1;36m'; C_CMD=$'\e[1;32m'; C_DIM=$'\e[2m'; C_WARN=$'\e[1;33m'; C_OK=$'\e[1;32m'
+C_BAD=$'\e[1;31m'; C_BOX=$'\e[1;37;44m'; C_B=$'\e[1m'; C_RST=$'\e[0m'
 
+# ---------- tampilan ----------
 say()      { printf "\n%s# %s%s\n" "$C_CMT" "$*" "$C_RST"; sleep "$PAUSE"; }
 note()     { printf "%s%s%s\n" "$C_WARN" "$*" "$C_RST"; }
 type_out() { local s="$1" i; for ((i = 0; i < ${#s}; i++)); do printf '%s' "${s:i:1}"; sleep "$TYPE_SPEED"; done; }
 prompt()   { printf "%s$ %s" "$C_CMD" "$C_RST"; type_out "$1"; printf "\n"; sleep 0.4; }
 # Samarkan semua alamat IPv4 di output (node, pod, service, LoadBalancer).
-mask()     { if [[ "$MASK_IP" == 1 ]]; then sed -uE 's/\b[0-9]{1,3}(\.[0-9]{1,3}){3}\b/xxx.xxx.xxx.xxx/g'; else cat; fi; }
+# Setiap digit IP diganti "x" dengan panjang sama agar kolom tabel tetap rata.
+mask()     { if [[ "$MASK_IP" == 1 ]]; then perl -pe 'BEGIN{$|=1} s/\b(\d{1,3}(?:\.\d{1,3}){3})\b/($1 =~ tr|0-9|x|r)/ge'; else cat; fi; }
+ribuan()   { awk -v n="${1:-0}" 'BEGIN{s=sprintf("%d",n); r=""; while(length(s)>3){r="." substr(s,length(s)-2) r; s=substr(s,1,length(s)-3)} print s r}'; }
 run()      { prompt "$1"; eval "$1" 2>&1 | mask; sleep "$PAUSE"; }
 run_here() { prompt "$1"; eval "$1"; sleep "$PAUSE"; }   # untuk cd/export (tanpa pipe)
+
+# Baris kotak berlatar biru; padding dihitung per karakter (aman untuk "·").
+box_line() { local t="$1" w="$2" pad; pad=$((w - ${#t})); ((pad < 0)) && pad=0; printf "%s%s%*s%s\n" "$C_BOX" "$t" "$pad" "" "$C_RST"; }
+
+# Banner langkah besar (mode awam) atau komentar biasa (mode teknis).
+step() {
+  local n="$1" title="$2" sub="${3:-}"
+  [[ "$AWAM" == 1 ]] || return 0
+  local line="  LANGKAH $n dari $TOTAL_STEPS  ·  $title  "
+  local w=${#line}; ((${#sub} + 4 > w)) && w=$((${#sub} + 4))
+  printf "\n\n"; box_line "" "$w"; box_line "$line" "$w"
+  [[ -n "$sub" ]] && box_line "  $sub" "$w"
+  box_line "" "$w"
+  sleep "$PAUSE"
+}
+
+# Penjelasan bahasa awam setelah perintah.
+COLS=$(tput cols 2>/dev/null || echo 100); ((COLS < 60)) && COLS=60; ((COLS > 110)) && COLS=110
+# Cetak kalimat penjelas dengan label berwarna dan pembungkusan kata yang rapi.
+explain() { # $1 warna, $2 label, $3 teks
+  local first=1 l
+  while IFS= read -r l; do
+    if ((first)); then printf "%s%s%s %s\n" "$1" "$2" "$C_RST" "$l"; first=0; else printf "           %s\n" "$l"; fi
+  done < <(fold -s -w $((COLS - 12)) <<<"$3")
+}
+artinya() { [[ "$AWAM" == 1 ]] && { explain "$C_OK" "✓ Artinya:" "$*"; sleep "$PAUSE"; }; return 0; }
+
+count_pods() { # $1 label app, $2 phase
+  kubectl -n $NS get pods -l "app=$1" --field-selector="status.phase=$2" --no-headers 2>/dev/null | wc -l | tr -d ' '
+}
+count_nodes() { kubectl get nodes --no-headers 2>/dev/null | awk '$2 ~ /^Ready/' | wc -l | tr -d ' '; }
 
 use_kcfg() {
   if [[ ! -s "$KCFG" ]]; then
@@ -47,11 +97,20 @@ use_kcfg() {
   export KUBECONFIG="$KCFG"
 }
 
+# ---------- segmen ----------
 connect() {
-  say "Pakai kubeconfig yang diunduh dari portal Civo (cluster nusa-kas, region JKT1)"
+  step 1 "Hubungkan laptop ke cluster Civo" "Pakai kunci akses (kubeconfig) yang diunduh dari portal Civo"
+  [[ "$AWAM" == 1 ]] || say "Pakai kubeconfig yang diunduh dari portal Civo (cluster nusa-kas, region JKT1)"
   local src="${KUBECONFIG_SRC:-}"
   if [[ -z "$src" ]]; then
     src=$(ls -t "$HOME"/Downloads/*kubeconfig* /mnt/c/Users/*/Downloads/*kubeconfig* 2>/dev/null | head -1 || true)
+  fi
+  # Persingkat path Downloads Windows (berisi nama user) menjadi ~/Downloads untuk rekaman.
+  if [[ "$src" == /mnt/c/Users/*/Downloads/* && ! -e "$HOME/Downloads" ]]; then
+    ln -s "$(dirname "$src")" "$HOME/Downloads" 2>/dev/null || true
+  fi
+  if [[ -L "$HOME/Downloads" && "$(dirname "$src")" == "$(readlink "$HOME/Downloads")" ]]; then
+    src="$HOME/Downloads/$(basename "$src")"
   fi
   if [[ -z "$src" || ! -s "$src" ]]; then
     echo "File kubeconfig tidak ditemukan di folder Downloads. Set KUBECONFIG_SRC=/path/ke/file" >&2
@@ -61,24 +120,35 @@ connect() {
     echo "File $src tidak berisi context (kubeconfig kosong). Unduh ulang dari portal Civo." >&2
     exit 1
   fi
-  run_here "mkdir -p ~/.kube && cp \"$src\" ~/.kube/nusa-kas.yaml && chmod 600 ~/.kube/nusa-kas.yaml"
+  local shown="${src/#$HOME/\~}"
+  prompt "mkdir -p ~/.kube && cp $shown ~/.kube/nusa-kas.yaml && chmod 600 ~/.kube/nusa-kas.yaml"
+  mkdir -p ~/.kube && cp "$src" ~/.kube/nusa-kas.yaml && chmod 600 ~/.kube/nusa-kas.yaml
+  sleep "$PAUSE"
   run_here "export KUBECONFIG=~/.kube/nusa-kas.yaml"
-  run "kubectl config get-contexts"
-  run "kubectl get nodes -o wide"
+  if [[ "$AWAM" == 1 ]]; then
+    run "kubectl get nodes"
+    artinya "laptop sudah terhubung ke cluster Civo di Jakarta. Ada $(count_nodes) server siap dipakai."
+  else
+    run "kubectl config get-contexts"
+    run "kubectl get nodes -o wide"
+  fi
 }
 
 clone() {
-  say "Ambil kode NusaKas dari GitHub"
+  step 2 "Ambil kode aplikasi NusaKas" "Aplikasi kasir demo untuk 500 outlet (data simulasi)"
+  [[ "$AWAM" == 1 ]] || say "Ambil kode NusaKas dari GitHub"
   mkdir -p "$WORKDIR"
-  rm -rf "$WORKDIR/nusa-kas"
+  rm -rf "$WORKDIR/nusa-kas" "$WORKDIR"/.hasil-*.json
   cd "$WORKDIR"
   run "git clone $REPO_URL"
   run_here "cd nusa-kas"
   run "ls -C"
+  artinya "kode aplikasi kasir dan file konfigurasinya sudah ada di laptop."
 }
 
 wait_lb() {
-  say "Civo otomatis membuat LoadBalancer untuk kasir dan dashboard"
+  step 4 "Buka akses untuk outlet" "Civo otomatis membuat pintu masuk (LoadBalancer)"
+  [[ "$AWAM" == 1 ]] || say "Civo otomatis membuat LoadBalancer untuk kasir dan dashboard"
   prompt "kubectl -n $NS get svc nusakas-api"
   local ip="" i
   for i in $(seq 1 90); do
@@ -87,65 +157,192 @@ wait_lb() {
     sleep 4
   done
   kubectl -n $NS get svc nusakas-api 2>&1 | mask
-  if [[ -n "$ip" ]]; then
-    [[ "$MASK_IP" == 1 ]] && ip="xxx.xxx.xxx.xxx"
-    say "Akses aplikasi"
-    printf "  Kasir     : %shttp://%s/%s\n  Dashboard : %shttp://%s/dashboard%s\n" "$C_CMD" "$ip" "$C_RST" "$C_CMD" "$ip" "$C_RST"
-  else
-    note "EXTERNAL-IP belum muncul; cek menu Load Balancers di portal Civo."
-  fi
   sleep "$PAUSE"
+  if [[ -n "$ip" ]]; then
+    # URL asli disimpan ke file (tidak ditampilkan) untuk dibuka saat rekaman UI.
+    printf "Kasir     : http://%s/\nDashboard : http://%s/dashboard\n" "$ip" "$ip" > "$WORKDIR/akses.txt" 2>/dev/null || true
+    if [[ -n "$DEMO_HOST" ]]; then ip="$DEMO_HOST"; elif [[ "$MASK_IP" == 1 ]]; then ip="xxx.xxx.xxx.xxx"; fi
+    printf "\n  %sKasir     :%s %shttp://%s/%s\n  %sDashboard :%s %shttp://%s/dashboard%s\n\n" \
+      "$C_B" "$C_RST" "$C_CMD" "$ip" "$C_RST" "$C_B" "$C_RST" "$C_CMD" "$ip" "$C_RST"
+    artinya "alamat ini dipakai tablet kasir di semua outlet dan dashboard pemilik usaha."
+  else
+    note "Alamat belum muncul; cek menu Load Balancers di portal Civo."
+  fi
 }
 
 before() {
   use_kcfg
-  say "Deploy NusaKas versi BEFORE: 1 replika API, CPU dibatasi 100m, tanpa autoscaling"
+  step 3 "Pasang aplikasi ke Civo (pengaturan awal)" "1 kasir digital dengan tenaga terbatas, belum bisa bertambah otomatis"
+  [[ "$AWAM" == 1 ]] || say "Deploy NusaKas versi BEFORE: 1 replika API, CPU dibatasi 100m, tanpa autoscaling"
   run "kubectl apply -k k8s/overlays/before"
   run "kubectl -n $NS rollout status deploy/nusakas-api --timeout=180s"
-  run "kubectl -n $NS rollout status deploy/nusakas-worker --timeout=180s"
-  run "kubectl -n $NS get pods -o wide"
+  if [[ "$AWAM" == 1 ]]; then
+    kubectl -n $NS rollout status deploy/nusakas-worker --timeout=180s >/dev/null 2>&1 || true
+    run "kubectl -n $NS get pods"
+    artinya "aplikasi sudah jalan: $(count_pods nusakas-api Running) kasir digital dan $(count_pods nusakas-worker Running) pemroses pembayaran."
+  else
+    run "kubectl -n $NS rollout status deploy/nusakas-worker --timeout=180s"
+    run "kubectl -n $NS get pods -o wide"
+  fi
   wait_lb
 }
 
 after() {
   use_kcfg
-  say "Deploy versi AFTER: resource right-sized, HPA API 3–12, worker 2–6, PDB, rolling update tanpa downtime"
+  step 6 "Aktifkan mode siap ramai di Civo" "Kasir minimal 3, bertambah otomatis sampai 12 saat ramai"
+  [[ "$AWAM" == 1 ]] || say "Deploy versi AFTER: resource right-sized, HPA API 3–12, worker 2–6, PDB, rolling update tanpa downtime"
   run "kubectl apply -k k8s/overlays/after"
   run "kubectl -n $NS rollout status deploy/nusakas-api --timeout=240s"
-  run "kubectl -n $NS get hpa,pdb"
-  run "kubectl -n $NS get pods -o wide"
+  run "kubectl -n $NS get hpa"
+  if [[ "$AWAM" == 1 ]]; then
+    artinya "Civo sekarang memantau kesibukan kasir. Kalau ramai, kasir ditambah otomatis; kalau sepi, dikurangi lagi."
+  else
+    run "kubectl -n $NS get pdb"
+    run "kubectl -n $NS get pods -o wide"
+  fi
 }
 
 monitor() {
-  local st api_run api_pend wk nodes
+  local st api_run api_pend wk nodes prog vus el rep prev_rep="" hpa_line
   while :; do
     st=$(kubectl -n $NS get job nusakas-lunch-rush -o jsonpath='{.status.succeeded}/{.status.failed}' 2>/dev/null || echo "/")
     [[ "$st" == 1/* || "$st" == */1 ]] && break
-    api_run=$(kubectl -n $NS get pods -l app=nusakas-api --field-selector=status.phase=Running --no-headers 2>/dev/null | wc -l | tr -d ' ')
-    api_pend=$(kubectl -n $NS get pods -l app=nusakas-api --field-selector=status.phase=Pending --no-headers 2>/dev/null | wc -l | tr -d ' ')
-    wk=$(kubectl -n $NS get pods -l app=nusakas-worker --field-selector=status.phase=Running --no-headers 2>/dev/null | wc -l | tr -d ' ')
-    nodes=$(kubectl get nodes --no-headers 2>/dev/null | grep -c ' Ready' || true)
-    printf "\n%s── %s ──%s  node Ready: %s │ API Running: %s, Pending: %s │ worker: %s\n" "$C_DIM" "$(date +%H:%M:%S)" "$C_RST" "$nodes" "$api_run" "$api_pend" "$wk"
-    kubectl -n $NS get hpa -o jsonpath='{range .items[*]}{.metadata.name} {.status.currentReplicas} {.spec.maxReplicas} {.status.currentMetrics[0].resource.current.averageUtilization}{"\n"}{end}' 2>/dev/null \
-      | awk 'NF>=3 {printf "  HPA %-15s replika %s/%s  CPU %s (target 60%%)\n", $1, $2, $3, ($4==""?"-":$4"%")}' || true
-    kubectl -n $NS logs job/nusakas-lunch-rush --tail=200 2>/dev/null | grep -E '^running' | tail -1 | sed 's/^/  k6 /' || true
-    if [[ "$api_pend" -gt 0 ]]; then
-      note "  Pod Pending: kapasitas node penuh → tambah node pool di portal Civo"
+    api_run=$(count_pods nusakas-api Running)
+    api_pend=$(count_pods nusakas-api Pending)
+    wk=$(count_pods nusakas-worker Running)
+    nodes=$(count_nodes)
+    prog=$(kubectl -n $NS logs job/nusakas-lunch-rush --tail=50 2>/dev/null | grep -E '^running' | tail -1 || true)
+    vus=$(sed -nE 's/.* ([0-9]+)\/[0-9]+ VUs.*/\1/p' <<<"$prog"); vus=$((10#${vus:-0}))
+    el=$(sed -nE 's/^running \(([0-9]+m[0-9]+)\.[0-9]s\).*/\1/p' <<<"$prog"); el=${el/m/:}; el=${el:-0:00}
+    rep=$(kubectl -n $NS get hpa nusakas-api -o jsonpath='{.status.desiredReplicas}' 2>/dev/null || true)
+
+    if [[ "$AWAM" == 1 ]]; then
+      printf "%s %5s %s  Outlet ramai: %s%3s%s  │  Kasir aktif: %s%2s%s" "$C_DIM" "$el" "$C_RST" "$C_B" "$vus" "$C_RST" "$C_B" "$api_run" "$C_RST"
+      [[ "$api_pend" -gt 0 ]] && printf " %s(+%s menunggu tempat)%s" "$C_WARN" "$api_pend" "$C_RST"
+      printf "  │  Pemroses bayar: %s  │  Server: %s\n" "$wk" "$nodes"
+      if [[ -n "$rep" && -n "$prev_rep" && "$rep" -gt "$prev_rep" ]]; then
+        printf "        %s↑ Civo menambah kasir otomatis: %s → %s%s\n" "$C_OK" "$prev_rep" "$rep" "$C_RST"
+      fi
+      if [[ "$api_pend" -gt 0 ]]; then
+        printf "        %s! Server penuh. Saatnya tambah server (node) dari portal Civo.%s\n" "$C_WARN" "$C_RST"
+      fi
+    else
+      printf "\n%s── %s ──%s  node Ready: %s │ API Running: %s, Pending: %s │ worker: %s\n" "$C_DIM" "$(date +%H:%M:%S)" "$C_RST" "$nodes" "$api_run" "$api_pend" "$wk"
+      kubectl -n $NS get hpa -o jsonpath='{range .items[*]}{.metadata.name} {.status.currentReplicas} {.spec.maxReplicas} {.status.currentMetrics[0].resource.current.averageUtilization}{"\n"}{end}' 2>/dev/null \
+        | awk 'NF>=3 {printf "  HPA %-15s replika %s/%s  CPU %s (target 60%%)\n", $1, $2, $3, ($4==""?"-":$4"%")}' || true
+      [[ -n "$prog" ]] && printf "  k6 %s\n" "$prog"
+      [[ "$api_pend" -gt 0 ]] && note "  Pod Pending: kapasitas node penuh → tambah node pool di portal Civo"
     fi
+    [[ -n "$rep" ]] && prev_rep="$rep"
     sleep 8
   done
 }
 
+json_field() { sed -nE "s/.*\"$2\":(\"?)([^,\"}]*)\1.*/\2/p" <<<"$1"; }
+
+hasil_awam() {
+  local js="$1" label="$2"
+  local reqs p95 fpct failed ok rps
+  reqs=$(json_field "$js" reqs); p95=$(json_field "$js" p95_ms); fpct=$(json_field "$js" failed_pct)
+  failed=$(json_field "$js" failed); ok=$(json_field "$js" thresholds_ok); rps=$(json_field "$js" rps)
+  local p95s; p95s=$(awk -v v="${p95:-0}" 'BEGIN{printf "%.1f", v/1000}' | tr . ,)
+  local fp; fp=$(tr . , <<<"${fpct:-0}")
+  local w=58
+  printf "\n"; box_line "" "$w"; box_line "  HASIL SIMULASI JAM MAKAN SIANG · $label" "$w"; box_line "" "$w"
+  printf "  Transaksi diproses           : %s%s%s (%s per detik)\n" "$C_B" "$(ribuan "$reqs")" "$C_RST" "$(tr . , <<<"$rps")"
+  printf "  Waktu tunggu checkout*       : %s%s detik%s\n" "$C_B" "$p95s" "$C_RST"
+  if awk -v f="${fpct:-0}" 'BEGIN{exit !(f>=1)}'; then
+    printf "  Transaksi gagal              : %s%s%% (%s transaksi)%s\n" "$C_BAD" "$fp" "$failed" "$C_RST"
+  else
+    printf "  Transaksi gagal              : %s%s%% (%s transaksi)%s\n" "$C_OK" "$fp" "$failed" "$C_RST"
+  fi
+  printf "  %s* 95%% pelanggan menunggu kurang dari angka ini%s\n\n" "$C_DIM" "$C_RST"
+  local gagal_txt="tidak ada transaksi yang gagal"
+  awk -v f="${fpct:-0}" 'BEGIN{exit !(f>0)}' && gagal_txt="$failed transaksi gagal"
+  awk -v f="${fpct:-0}" 'BEGIN{exit !(f>=5)}' && gagal_txt="banyak transaksi gagal ($fp%)"
+  if [[ "$ok" == true ]]; then
+    artinya "lancar. Pelanggan terlayani dalam ${p95s} detik dan ${gagal_txt}, walau ratusan outlet ramai bersamaan."
+  elif awk -v f="${fpct:-0}" -v p="${p95:-0}" 'BEGIN{exit !(f>=5 || p>=3000)}'; then
+    explain "$C_BAD" "✗ Artinya:" "kasir kewalahan. Pelanggan bisa menunggu sampai $p95s detik di kasir, dan $gagal_txt."
+  else
+    explain "$C_WARN" "! Artinya:" "mulai melambat. Sebagian pelanggan menunggu $p95s detik, dan $gagal_txt."
+  fi
+  sleep "$PAUSE"
+  echo "$js" > "$WORKDIR/.hasil-$label.json" 2>/dev/null || true
+  if [[ "$label" == SESUDAH && -s "$WORKDIR/.hasil-SEBELUM.json" ]]; then
+    bandingkan "$(cat "$WORKDIR/.hasil-SEBELUM.json")" "$js"
+  fi
+}
+
+bandingkan() {
+  local b="$1" a="$2"
+  local rb ra pb pa fb fa
+  rb=$(json_field "$b" reqs); ra=$(json_field "$a" reqs)
+  pb=$(json_field "$b" p95_ms); pa=$(json_field "$a" p95_ms)
+  fb=$(json_field "$b" failed_pct); fa=$(json_field "$a" failed_pct)
+  local kali; kali=$(awk -v a="${ra:-0}" -v b="${rb:-1}" 'BEGIN{if(b<1)b=1; printf "%.1f", a/b}' | tr . ,)
+  local sb sa; sb=$(awk -v v="${pb:-0}" 'BEGIN{printf "%.1f", v/1000}' | tr . ,); sa=$(awk -v v="${pa:-0}" 'BEGIN{printf "%.1f", v/1000}' | tr . ,)
+  local w=58
+  printf "\n"; box_line "" "$w"; box_line "  SEBELUM vs SESUDAH di Civo Kubernetes" "$w"; box_line "" "$w"
+  printf "  %-22s %14s %16s\n" "" "SEBELUM" "SESUDAH"
+  printf "  %-22s %14s %s%16s%s\n" "Transaksi diproses" "$(ribuan "$rb")" "$C_OK" "$(ribuan "$ra")" "$C_RST"
+  printf "  %-22s %14s %s%16s%s\n" "Waktu tunggu checkout" "$sb detik" "$C_OK" "$sa detik" "$C_RST"
+  printf "  %-22s %14s %s%16s%s\n\n" "Transaksi gagal" "$(tr . , <<<"$fb")%" "$C_OK" "$(tr . , <<<"$fa")%" "$C_RST"
+  artinya "dengan beban yang sama, setelah mode siap ramai aktif di Civo, transaksi yang terlayani ${kali}x lebih banyak dan pelanggan menunggu jauh lebih singkat."
+}
+
 load() {
   use_kcfg
-  say "Simulasi jam makan siang: 500 outlet checkout bersamaan, k6 dijalankan dari dalam cluster JKT1 (profil: $PROFILE)"
-  run "kubectl -n $NS delete job nusakas-lunch-rush --ignore-not-found"
-  run "kubectl -n $NS create configmap nusakas-k6-script --from-file=k6/lunch-rush.js --dry-run=client -o yaml | kubectl apply -f -"
-  run "sed 's/value: lunch/value: $PROFILE/' k6/job.yaml | kubectl -n $NS apply -f -"
-  say "Memantau pod, HPA, dan progres k6 selama load test"
+  local n=5 label="SEBELUM"
+  if kubectl -n $NS get hpa nusakas-api >/dev/null 2>&1; then n=7; label="SESUDAH"; fi
+  step "$n" "Uji jam makan siang: ratusan outlet ramai bersamaan" "Simulasi dijalankan dari dalam cluster Civo Jakarta (data simulasi)"
+  [[ "$AWAM" == 1 ]] || say "Simulasi jam makan siang: 500 outlet checkout bersamaan, k6 dari dalam cluster JKT1 (profil: $PROFILE)"
+  if [[ "$AWAM" == 1 ]]; then
+    kubectl -n $NS delete job nusakas-lunch-rush --ignore-not-found --wait=true >/dev/null 2>&1 || true
+  else
+    run "kubectl -n $NS delete job nusakas-lunch-rush --ignore-not-found"
+  fi
+  if [[ "$PROFILE" == quick ]]; then
+    run "kubectl apply -k k6"
+  else
+    run "kubectl -n $NS create configmap nusakas-k6-script --from-file=k6/lunch-rush.js --dry-run=client -o yaml | kubectl apply -f -"
+    run "sed 's/value: quick/value: $PROFILE/' k6/job.yaml | kubectl -n $NS apply -f -"
+  fi
+  if [[ "$AWAM" == 1 ]]; then
+    artinya "ratusan outlet virtual mulai bertransaksi bersamaan, seperti jam makan siang."
+    say "Pantau kesibukan kasir selama simulasi"
+  else
+    say "Memantau pod, HPA, dan progres k6 selama load test"
+  fi
   monitor
-  say "Ringkasan hasil k6"
-  run "kubectl -n $NS logs job/nusakas-lunch-rush | grep -E 'checks|http_req_duration|http_req_failed|http_reqs|iterations'"
+  local logs js
+  logs=$(kubectl -n $NS logs job/nusakas-lunch-rush 2>/dev/null || true)
+  js=$(grep 'NUSAKAS_SUMMARY' <<<"$logs" | sed 's/^.*NUSAKAS_SUMMARY //' | tail -1)
+  if [[ "$AWAM" == 1 && -n "$js" ]]; then
+    hasil_awam "$js" "$label"
+  else
+    say "Ringkasan hasil k6"
+    run "kubectl -n $NS logs job/nusakas-lunch-rush | grep -v NUSAKAS_SUMMARY | sed -n '/NusaKas lunch-rush/,\$p'"
+  fi
+}
+
+url() {
+  use_kcfg
+  local ip host
+  ip=$(kubectl -n $NS get svc nusakas-api -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null || true)
+  if [[ -z "$ip" ]]; then echo "LoadBalancer belum punya IP. Jalankan dulu: bash scripts/demo.sh start" >&2; exit 1; fi
+  host="${DEMO_HOST:-$ip}"
+  echo "JANGAN DIREKAM: layar ini menampilkan alamat asli."
+  echo "  IP LoadBalancer : $ip"
+  echo "  Kasir           : http://$host/"
+  echo "  Dashboard       : http://$host/dashboard"
+  [[ -n "$DEMO_HOST" ]] && echo "  (pastikan A record $DEMO_HOST → $ip sudah aktif)"
+  if command -v cmd.exe >/dev/null 2>&1; then
+    cmd.exe /c start "" "http://$host/dashboard" >/dev/null 2>&1 || true
+    cmd.exe /c start "" "http://$host/" >/dev/null 2>&1 || true
+    echo "Browser Windows dibuka untuk kasir dan dashboard."
+  fi
+  return 0
 }
 
 reset() {
@@ -162,7 +359,8 @@ case "${1:-all}" in
   load) load ;;
   after) after ;;
   reset) reset ;;
+  url) url ;;
   all) connect; clone; before; load; after; load ;;
-  *) echo "Pemakaian: bash scripts/demo.sh {start|connect|clone|before|load|after|all|reset}" >&2; exit 2 ;;
+  *) echo "Pemakaian: bash scripts/demo.sh {start|connect|clone|before|load|after|all|reset|url}" >&2; exit 2 ;;
 esac
 printf "\n"
