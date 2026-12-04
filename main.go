@@ -36,6 +36,10 @@ const (
 	keyRevenue  = "nk:revenue_total"
 	keyReceipts = "nk:receipts_total"
 	keyRecent   = "nk:recent"
+	keyOK       = "nk:ok_total"
+	keySlow     = "nk:slow_total"
+	keyFailed   = "nk:failed_total"
+	keyAbandon  = "nk:abandoned_total"
 	keyOutlets  = "nk:outlet_revenue"
 	keyPods     = "nk:pods"
 	keyPodReq   = "nk:pod_requests"
@@ -174,6 +178,7 @@ func (a *App) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/checkout", a.checkout)
 	mux.HandleFunc("POST /api/payments/webhook", a.webhook)
 	mux.HandleFunc("GET /api/orders/{id}", a.order)
+	mux.HandleFunc("POST /api/events", a.event)
 	mux.HandleFunc("GET /api/stats", a.stats)
 
 	sub, _ := fs.Sub(webFS, "web")
@@ -271,7 +276,17 @@ func minuteKey(prefix string, t time.Time) string {
 	return prefix + strconv.FormatInt(t.Unix()/60, 10)
 }
 
+// slowThreshold: checkout yang sukses tetapi lebih lama dari ini dihitung "lambat".
+const slowThreshold = 2 * time.Second
+
+// recordFail mencatat transaksi gagal yang dilaporkan tablet kasir (timeout/error di sisi pelanggan).
+func (a *App) recordFail(now time.Time) {
+	_ = a.kv.IncrBy(keyFailed, 1, 0)
+	_ = a.kv.IncrBy(minuteKey("nk:fail:", now), 1, 1200)
+}
+
 func (a *App) checkout(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
 	var req checkoutReq
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 		fail(w, 400, "body tidak valid")
@@ -306,6 +321,13 @@ func (a *App) checkout(w http.ResponseWriter, r *http.Request) {
 		lines = append(lines, line{m.Name, it.Qty, m.Price})
 	}
 	burnCPU(a.cpuMs)
+	// Kalau pelanggan sudah menyerah (timeout), order tidak disimpan. Kegagalan dihitung dari laporan
+	// tablet kasir lewat /api/events, karena hanya sisi pelanggan yang tahu transaksinya gagal.
+	if r.Context().Err() != nil {
+		_ = a.kv.IncrBy(keyAbandon, 1, 0)
+		_ = a.kv.IncrBy(minuteKey("nk:aband:", time.Now()), 1, 1200)
+		return
+	}
 	tax := subtotal * 11 / 100 // PPN 11% (simulasi)
 	total := subtotal + tax
 	now := time.Now()
@@ -337,8 +359,15 @@ func (a *App) checkout(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "storage: "+err.Error())
 		return
 	}
+	elapsed := time.Since(start)
+	_ = a.kv.IncrBy(keyOK, 1, 0)
+	_ = a.kv.IncrBy(minuteKey("nk:ok:", now), 1, 1200)
+	if elapsed > slowThreshold {
+		_ = a.kv.IncrBy(keySlow, 1, 0)
+		_ = a.kv.IncrBy(minuteKey("nk:slow:", now), 1, 1200)
+	}
 	recent, _ := json.Marshal(map[string]interface{}{"id": id, "outlet": req.Outlet, "total": total,
-		"method": req.Method, "time": now.Format("15:04:05"), "pod": a.pod})
+		"method": req.Method, "time": now.Format("15:04:05"), "pod": a.pod, "ms": elapsed.Milliseconds()})
 	_ = a.kv.LPushTrim(keyRecent, string(recent), 25)
 
 	resp := map[string]interface{}{"order_id": id, "outlet": req.Outlet, "outlet_name": outletName(req.Outlet),
@@ -384,6 +413,26 @@ func (a *App) webhook(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 202, map[string]interface{}{"queued": true, "order_id": req.OrderID})
 }
 
+// event menerima laporan dari tablet kasir (client-side telemetry), misalnya checkout gagal karena timeout.
+func (a *App) event(w http.ResponseWriter, r *http.Request) {
+	var ev struct {
+		Type   string `json:"type"`
+		Reason string `json:"reason"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&ev); err != nil {
+		fail(w, 400, "body tidak valid")
+		return
+	}
+	switch ev.Type {
+	case "checkout_failed":
+		a.recordFail(time.Now())
+	default:
+		fail(w, 400, "type tidak dikenal")
+		return
+	}
+	writeJSON(w, 202, map[string]bool{"recorded": true})
+}
+
 func (a *App) order(w http.ResponseWriter, r *http.Request) {
 	o, err := a.kv.HGetAll("nk:order:" + r.PathValue("id"))
 	if err != nil {
@@ -400,25 +449,36 @@ func (a *App) order(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) stats(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
-	totals, err := a.kv.MGetInt([]string{keyOrders, keyPaid, keyRevenue, keyReceipts})
+	totals, err := a.kv.MGetInt([]string{keyOrders, keyPaid, keyRevenue, keyReceipts, keyOK, keySlow, keyFailed, keyAbandon})
 	if err != nil {
 		fail(w, 503, "storage: "+err.Error())
 		return
 	}
 	const mins = 15
-	var tk, rk, labels []string
+	var tk, rk, ok, sl, fk, ab, labels []string
 	for i := mins - 1; i >= 0; i-- {
 		t := now.Add(-time.Duration(i) * time.Minute)
 		tk = append(tk, minuteKey("nk:tpm:", t))
 		rk = append(rk, minuteKey("nk:rpm:", t))
+		ok = append(ok, minuteKey("nk:ok:", t))
+		sl = append(sl, minuteKey("nk:slow:", t))
+		fk = append(fk, minuteKey("nk:fail:", t))
+		ab = append(ab, minuteKey("nk:aband:", t))
 		labels = append(labels, t.Format("15:04"))
 	}
 	tpm, _ := a.kv.MGetInt(tk)
 	rpm, _ := a.kv.MGetInt(rk)
+	okm, _ := a.kv.MGetInt(ok)
+	slm, _ := a.kv.MGetInt(sl)
+	flm, _ := a.kv.MGetInt(fk)
+	abm, _ := a.kv.MGetInt(ab)
 	series := make([]map[string]interface{}, mins)
 	for i := range series {
-		series[i] = map[string]interface{}{"minute": labels[i], "orders": tpm[i], "revenue": rpm[i]}
+		succ, slow := customerView(okm[i], slm[i], flm[i], abm[i])
+		series[i] = map[string]interface{}{"minute": labels[i], "orders": tpm[i], "revenue": rpm[i],
+			"ok": succ, "slow": slow, "failed": flm[i]}
 	}
+	succT, slowT := customerView(totals[4], totals[5], totals[6], totals[7])
 	qp, _ := a.kv.LLen(qPayments)
 	qj, _ := a.kv.LLen(qJobs)
 
@@ -446,10 +506,32 @@ func (a *App) stats(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]interface{}{
 		"orders_total": totals[0], "paid_total": totals[1], "revenue_total": totals[2], "receipts_total": totals[3],
+		"ok_total": succT, "slow_total": slowT, "failed_total": totals[6],
 		"queue_payments": qp, "queue_jobs": qj, "series": series, "top_outlets": outlets,
 		"recent": recent, "pods": podList, "served_by": a.pod, "region": a.region, "cluster": a.cluster,
 		"outlet_count": outletCount,
 	})
+}
+
+// customerView menghitung angka dari sudut pandang pelanggan. Transaksi yang dilaporkan gagal oleh tablet
+// kasir tetapi sempat diselesaikan server (respons datang terlambat) tidak dihitung sukses.
+func customerView(ok, slow, failed, abandoned int64) (success, slowSuccess int64) {
+	late := failed - abandoned
+	if late < 0 {
+		late = 0
+	}
+	success = ok - late
+	if success < 0 {
+		success = 0
+	}
+	slowSuccess = slow - late // yang terlambat sampai ke pelanggan hampir selalu juga lambat di server
+	if slowSuccess < 0 {
+		slowSuccess = 0
+	}
+	if slowSuccess > success {
+		slowSuccess = success
+	}
+	return success, slowSuccess
 }
 
 // heartbeat mendaftarkan pod ke dashboard (terlihat saat HPA menambah/mengurangi replika).

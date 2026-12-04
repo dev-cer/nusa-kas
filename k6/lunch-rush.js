@@ -31,7 +31,7 @@ const profiles = {
 
 export const options = {
   scenarios: { lunch_rush: { executor: "ramping-vus", startVUs: 0, stages: profiles[PROFILE] || profiles.quick, gracefulRampDown: "10s" } },
-  thresholds: { http_req_failed: ["rate<0.01"], "http_req_duration{name:checkout}": ["p(95)<1000"] },
+  thresholds: { "http_req_failed{name:checkout}": ["rate<0.01"], "http_req_duration{name:checkout}": ["p(95)<1000"], "http_reqs{name:checkout}": ["count>=0"] },
   summaryTrendStats: ["avg", "p(90)", "p(95)", "max"],
 };
 
@@ -49,6 +49,11 @@ export default function () {
   const method = Math.random() < 0.65 ? "qris" : "cash";
   const res = http.post(`${BASE}/api/checkout`, JSON.stringify({ outlet, method, items: cart }), params("checkout"));
   const ok = check(res, { "checkout 201": (r) => r.status === 201 });
+  if (!ok) {
+    // Seperti aplikasi kasir sungguhan: laporkan transaksi gagal ke server (telemetri sisi klien).
+    const reason = res.status === 0 ? "timeout" : "http_" + res.status;
+    http.post(`${BASE}/api/events`, JSON.stringify({ type: "checkout_failed", reason }), { headers, timeout: "15s", tags: { name: "event" } });
+  }
   if (ok && method === "qris") {
     sleep(0.5 + Math.random()); // pelanggan scan QR
     const id = res.json("order_id");
@@ -64,8 +69,10 @@ export function handleSummary(data) {
   const val = (name, key) => (m[name] && m[name].values ? m[name].values[key] : undefined);
   const reqs = val("http_reqs", "count") || 0;
   const rps = val("http_reqs", "rate") || 0;
-  const failedRate = val("http_req_failed", "rate") || 0;
-  const failed = val("http_req_failed", "passes") || 0; // "passes" = request yang gagal
+  // Transaksi gagal = checkout yang tidak berhasil (timeout/error), sama dengan yang terlihat di dashboard.
+  const failedRate = val("http_req_failed{name:checkout}", "rate") ?? val("http_req_failed", "rate") ?? 0;
+  const failed = val("http_req_failed{name:checkout}", "passes") ?? val("http_req_failed", "passes") ?? 0; // "passes" = gagal
+  const checkouts = val("http_reqs{name:checkout}", "count") ?? 0;
   const p95 = val("http_req_duration{name:checkout}", "p(95)") ?? val("http_req_duration", "p(95)") ?? 0;
   const avg = val("http_req_duration{name:checkout}", "avg") ?? 0;
   const checks = val("checks", "rate") ?? 0;
@@ -77,7 +84,7 @@ export function handleSummary(data) {
   }
   const s = {
     profile: PROFILE, reqs, rps: +rps.toFixed(1), p95_ms: Math.round(p95), avg_ms: Math.round(avg),
-    failed, failed_pct: +(failedRate * 100).toFixed(2), checks_pct: +(checks * 100).toFixed(2),
+    failed, failed_pct: +(failedRate * 100).toFixed(2), checkouts, checks_pct: +(checks * 100).toFixed(2),
     iterations: iters, vus_max: vusMax, thresholds_ok: thresholdsOk,
   };
   const txt = [
@@ -86,7 +93,7 @@ export function handleSummary(data) {
     `  outlet (VU) puncak : ${vusMax}`,
     `  request total      : ${reqs} (${s.rps}/s)`,
     `  checkout p95       : ${s.p95_ms} ms (rata-rata ${s.avg_ms} ms)`,
-    `  request gagal      : ${s.failed_pct}% (${failed} dari ${reqs})`,
+    `  checkout gagal     : ${s.failed_pct}% (${failed} dari ${checkouts} checkout)`,
     `  checks sukses      : ${s.checks_pct}%`,
     `  threshold          : ${thresholdsOk ? "LULUS" : "GAGAL"} (gagal < 1%, p95 checkout < 1000 ms)`,
     `NUSAKAS_SUMMARY ${JSON.stringify(s)}`,

@@ -2,8 +2,12 @@ const rp = n => "Rp" + Math.round(n).toLocaleString("id-ID");
 const $ = id => document.getElementById(id);
 let menu = [], cart = {}, cat = "Semua", current = null;
 
-async function api(path, opts) {
-  const r = await fetch(path, opts);
+async function api(path, opts = {}) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 8000); // batas tunggu kasir 8 detik
+  let r;
+  try { r = await fetch(path, { ...opts, signal: ctl.signal }); }
+  catch (e) { throw new Error(e.name === "AbortError" ? "timeout: server terlalu lama merespons" : "jaringan bermasalah"); }
+  finally { clearTimeout(t); }
   const pod = r.headers.get("X-Served-By"); if (pod) $("pod").textContent = pod;
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(body.error || ("HTTP " + r.status));
@@ -55,7 +59,12 @@ async function checkout(method) {
     $("q-status").className = "status wait"; $("q-status").textContent = "Menunggu pembayaran…";
     $("q-paid").disabled = false;
     drawQR(current.qris_payload); $("m-qris").classList.add("show");
-  } catch (e) { alert("Checkout gagal: " + e.message); render(); }
+  } catch (e) {
+    // Laporkan transaksi gagal ke server (telemetri), lalu beri tahu kasir.
+    fetch("/api/events", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "checkout_failed", reason: e.message }) }).catch(() => {});
+    alert("Checkout gagal: " + e.message); render();
+  }
 }
 $("cash").onclick = () => checkout("cash");
 $("qris").onclick = () => checkout("qris");

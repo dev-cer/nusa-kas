@@ -88,7 +88,18 @@ Catatan:
 | `redis` | Antrean + statistik bersama, tanpa persistensi (demo) |
 | `k6/` | Load test "lunch-rush" (bisa dijalankan dari dalam cluster) |
 
-Endpoint API: `GET /api/menu`, `POST /api/checkout`, `POST /api/payments/webhook`, `GET /api/orders/{id}`, `GET /api/stats`, `GET /api/info`, `/healthz`, `/readyz`. Setiap respons membawa header `X-Served-By` berisi nama pod.
+Endpoint API: `GET /api/menu`, `POST /api/checkout`, `POST /api/payments/webhook`, `POST /api/events`, `GET /api/orders/{id}`, `GET /api/stats`, `GET /api/info`, `/healthz`, `/readyz`.
+
+**Status transaksi di dashboard** (sudut pandang pelanggan):
+
+| Kartu | Arti | Sumber |
+|---|---|---|
+| Transaksi sukses | Checkout berhasil dan responsnya sampai ke kasir | Server, dikurangi yang dilaporkan gagal |
+| Lambat (> 2 detik) | Sukses, tetapi pelanggan menunggu lebih dari 2 detik | Waktu proses di server |
+| Transaksi gagal | Kasir menyerah karena timeout atau error | Laporan dari tablet kasir/k6 via `POST /api/events` (telemetri sisi klien) |
+| Tingkat keberhasilan | Persentase checkout yang sukses **dan** cepat | Dihitung dari tiga kartu di atas |
+
+Kegagalan dicatat dari laporan sisi klien karena saat server kewalahan, transaksi bisa selesai di server tetapi responsnya terlambat sampai ke pelanggan. Hanya pihak pelanggan yang tahu transaksinya gagal. Angka gagal di dashboard sama dengan "checkout gagal" di ringkasan k6. Setiap respons membawa header `X-Served-By` berisi nama pod.
 
 ## Struktur repo
 

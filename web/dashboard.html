@@ -21,8 +21,15 @@
     <div class="panel tile"><div class="k">Antrean pembayaran</div><div class="v" id="queue">0</div><div class="h" id="jobs">0 struk menunggu</div></div>
     <div class="panel tile"><div class="k">Pod aktif</div><div class="v" id="podcount">0</div><div class="h" id="podsplit">api 0 · worker 0</div></div>
   </div>
+  <div class="status-row">
+    <div class="panel tile st-ok"><div class="k">Transaksi sukses</div><div class="v" id="okc">0</div><div class="h" id="okp">–</div></div>
+    <div class="panel tile st-slow"><div class="k">Lambat (&gt; 2 detik)</div><div class="v" id="slowc">0</div><div class="h" id="slowp">pelanggan menunggu lama</div></div>
+    <div class="panel tile st-bad"><div class="k">Transaksi gagal</div><div class="v" id="failc">0</div><div class="h" id="failp">timeout / error</div></div>
+    <div class="panel tile"><div class="k">Tingkat keberhasilan</div><div class="v" id="rate">–</div><div class="bar-rate"><div id="rate-ok"></div><div id="rate-slow"></div><div id="rate-bad"></div></div></div>
+  </div>
   <div class="row2">
-    <div class="panel card"><h3>Transaksi per menit (15 menit terakhir)</h3><div class="bars" id="bars"></div></div>
+    <div class="panel card"><h3>Transaksi per menit (15 menit terakhir)
+      <span class="legend"><i class="lg-ok"></i>sukses <i class="lg-slow"></i>lambat <i class="lg-bad"></i>gagal</span></h3><div class="bars" id="bars"></div></div>
     <div class="panel card"><h3>Top outlet (omzet)</h3><table><thead><tr><th>Outlet</th><th style="text-align:right">Omzet</th></tr></thead><tbody id="top"></tbody></table></div>
   </div>
   <div class="panel card">
@@ -31,7 +38,7 @@
   </div>
   <div class="panel card">
     <h3>Transaksi terbaru</h3>
-    <table><thead><tr><th>Waktu</th><th>Order</th><th>Outlet</th><th>Metode</th><th>Dilayani pod</th><th style="text-align:right">Total</th></tr></thead><tbody id="recent"></tbody></table>
+    <table><thead><tr><th>Waktu</th><th>Order</th><th>Outlet</th><th>Metode</th><th>Dilayani pod</th><th style="text-align:right">Waktu proses</th><th style="text-align:right">Total</th></tr></thead><tbody id="recent"></tbody></table>
   </div>
   <div class="muted" style="text-align:center">Data dashboard dari pod <b id="served">–</b></div>
 </main>
