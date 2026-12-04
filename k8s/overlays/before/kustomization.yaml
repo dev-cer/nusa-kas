@@ -1,0 +1,22 @@
+# BEFORE — kondisi belum siap jam sibuk:
+# 1 replika API dengan CPU limit kecil (throttling), 1 worker, tanpa HPA/PDB.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+labels:
+  - pairs: {nusakas/profile: before}
+patches:
+  - target: {kind: Deployment, name: nusakas-api}
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+      - op: add
+        path: /spec/template/spec/containers/0/resources
+        value: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: 100m, memory: 128Mi}}
+  - target: {kind: Deployment, name: nusakas-worker}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/resources
+        value: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: 100m, memory: 128Mi}}

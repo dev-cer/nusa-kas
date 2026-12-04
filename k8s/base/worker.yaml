@@ -1,0 +1,30 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nusakas-worker
+  labels: {app: nusakas-worker}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: nusakas-worker}
+  template:
+    metadata:
+      labels: {app: nusakas-worker}
+    spec:
+      containers:
+        - name: worker
+          image: ghcr.io/dev-cer/nusa-kas:latest
+          imagePullPolicy: Always
+          env:
+            - {name: MODE, value: worker}
+            - {name: REDIS_ADDR, value: "redis:6379"}
+            - {name: WORKER_CPU_MS, value: "10"}
+            - name: POD_NAME
+              valueFrom:
+                fieldRef: {fieldPath: metadata.name}
+          readinessProbe:
+            httpGet: {path: /readyz, port: 8080}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            periodSeconds: 10

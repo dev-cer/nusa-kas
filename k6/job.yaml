@@ -1,0 +1,29 @@
+# Load test dari dalam cluster (region JKT1). Hapus job sebelum menjalankan ulang:
+#   kubectl -n nusakas delete job nusakas-lunch-rush --ignore-not-found
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: nusakas-lunch-rush
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: {app: nusakas-k6}
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: k6
+          image: grafana/k6:0.54.0
+          args: ["run", "--summary-export=/tmp/summary.json", "/scripts/lunch-rush.js"]
+          env:
+            - {name: PROFILE, value: lunch}
+            - {name: BASE_URL, value: "http://nusakas-api.nusakas.svc.cluster.local"}
+          resources:
+            requests: {cpu: 500m, memory: 256Mi}
+            limits: {cpu: "2", memory: 1Gi}
+          volumeMounts:
+            - {name: scripts, mountPath: /scripts}
+      volumes:
+        - name: scripts
+          configMap: {name: nusakas-k6-script}

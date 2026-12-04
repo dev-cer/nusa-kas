@@ -1,0 +1,37 @@
+# AFTER — siap jam sibuk di Civo Kubernetes:
+# resource right-sized, HPA (API 3–12, worker 2–6), PDB, sebaran pod antar-node, rolling update tanpa downtime.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+  - hpa.yaml
+  - pdb.yaml
+labels:
+  - pairs: {nusakas/profile: after}
+patches:
+  - target: {kind: Deployment, name: nusakas-api}
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 3
+      - op: add
+        path: /spec/strategy
+        value: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+      - op: add
+        path: /spec/template/spec/containers/0/resources
+        value: {requests: {cpu: 250m, memory: 64Mi}, limits: {cpu: "1", memory: 256Mi}}
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector: {matchLabels: {app: nusakas-api}}
+  - target: {kind: Deployment, name: nusakas-worker}
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+      - op: add
+        path: /spec/template/spec/containers/0/resources
+        value: {requests: {cpu: 100m, memory: 64Mi}, limits: {cpu: 500m, memory: 128Mi}}

@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NusaKas · Kasir</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="logo"><span class="mark">🧾</span>NusaKas</div>
+  <nav><a href="/" class="active">Kasir</a><a href="/dashboard">Dashboard Owner</a></nav>
+  <div class="spacer"></div>
+  <span class="badge"><span class="dot"></span>Berjalan di Civo Kubernetes · <span id="region">JKT1</span></span>
+</header>
+<div class="demo-strip">NusaKas adalah aplikasi demo · semua data dan pembayaran QRIS adalah simulasi</div>
+<main class="pos">
+  <section class="panel menu-wrap">
+    <div class="menu-head">
+      <h2>Menu</h2><div class="spacer"></div>
+      <div class="chips" id="chips"></div>
+    </div>
+    <div class="grid" id="grid"></div>
+  </section>
+  <aside class="panel cart">
+    <h2>Pesanan</h2>
+    <div class="muted">Outlet kasir</div>
+    <select class="outlet" id="outlet"></select>
+    <div class="lines" id="lines"></div>
+    <div class="sum">
+      <div><span>Subtotal</span><span id="sub">Rp0</span></div>
+      <div><span>PPN 11% (simulasi)</span><span id="tax">Rp0</span></div>
+      <div class="tot"><span>Total</span><span id="tot">Rp0</span></div>
+    </div>
+    <div class="pay">
+      <button class="btn btn-ghost" id="cash" disabled>💵 Tunai</button>
+      <button class="btn btn-primary" id="qris" disabled>▦ Bayar QRIS</button>
+    </div>
+    <div class="footer-pod">Dilayani oleh pod <b id="pod">–</b></div>
+  </aside>
+</main>
+
+<div class="modal" id="m-qris">
+  <div class="sheet">
+    <span class="sim">QRIS SIMULASI · BUKAN PEMBAYARAN SUNGGUHAN</span>
+    <h3 style="margin-top:10px">Scan untuk bayar</h3>
+    <div class="muted" id="q-order"></div>
+    <canvas class="qr" id="qr" width="220" height="220"></canvas>
+    <div style="font-size:24px;font-weight:800" id="q-total"></div>
+    <div class="status" id="q-status"></div>
+    <div class="pay" style="margin-top:12px">
+      <button class="btn btn-ghost" id="q-cancel">Batal</button>
+      <button class="btn btn-primary" id="q-paid">Simulasikan bayar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="m-receipt">
+  <div class="sheet">
+    <div style="font-size:40px">✅</div>
+    <h3>Pembayaran berhasil</h3>
+    <div class="receipt" id="receipt"></div>
+    <button class="btn btn-dark" style="width:100%" id="r-close">Transaksi baru</button>
+  </div>
+</div>
+<script src="/kasir.js"></script>
+</body>
+</html>

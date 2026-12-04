@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NusaKas · Dashboard Owner</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="logo"><span class="mark">🧾</span>NusaKas</div>
+  <nav><a href="/">Kasir</a><a href="/dashboard" class="active">Dashboard Owner</a></nav>
+  <div class="spacer"></div>
+  <span class="badge"><span class="dot"></span>Civo Kubernetes · <span id="region">JKT1</span> · cluster <span id="cluster">–</span></span>
+</header>
+<div class="demo-strip">Aplikasi demo · data simulasi · diperbarui setiap 2 detik</div>
+<main class="dash">
+  <div class="tiles">
+    <div class="panel tile"><div class="k">Transaksi / menit</div><div class="v" id="tpm">0</div><div class="h" id="tpmh">menit berjalan</div></div>
+    <div class="panel tile"><div class="k">Omzet (lunas)</div><div class="v" id="rev">Rp0</div><div class="h" id="paid">0 transaksi lunas</div></div>
+    <div class="panel tile"><div class="k">Total order</div><div class="v" id="orders">0</div><div class="h" id="outlets">500 outlet</div></div>
+    <div class="panel tile"><div class="k">Antrean pembayaran</div><div class="v" id="queue">0</div><div class="h" id="jobs">0 struk menunggu</div></div>
+    <div class="panel tile"><div class="k">Pod aktif</div><div class="v" id="podcount">0</div><div class="h" id="podsplit">api 0 · worker 0</div></div>
+  </div>
+  <div class="row2">
+    <div class="panel card"><h3>Transaksi per menit (15 menit terakhir)</h3><div class="bars" id="bars"></div></div>
+    <div class="panel card"><h3>Top outlet (omzet)</h3><table><thead><tr><th>Outlet</th><th style="text-align:right">Omzet</th></tr></thead><tbody id="top"></tbody></table></div>
+  </div>
+  <div class="panel card">
+    <h3>Pod yang melayani (HPA menambah/mengurangi replika secara otomatis)</h3>
+    <div class="pods" id="pods"></div>
+  </div>
+  <div class="panel card">
+    <h3>Transaksi terbaru</h3>
+    <table><thead><tr><th>Waktu</th><th>Order</th><th>Outlet</th><th>Metode</th><th>Dilayani pod</th><th style="text-align:right">Total</th></tr></thead><tbody id="recent"></tbody></table>
+  </div>
+  <div class="muted" style="text-align:center">Data dashboard dari pod <b id="served">–</b></div>
+</main>
+<script src="/dashboard.js"></script>
+</body>
+</html>

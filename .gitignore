@@ -1,0 +1,5 @@
+/nusakas
+*.exe
+kubeconfig*
+civo-*.yaml
+summary.json
