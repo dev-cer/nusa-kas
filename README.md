@@ -6,6 +6,38 @@ NusaKas mensimulasikan platform POS (aplikasi kasir) multi-tenant milik vendor P
 
 Yang ditunjukkan: backend POS yang kewalahan di jam sibuk (**before**), lalu siap menghadapi lonjakan di Civo Kubernetes region Jakarta (**after**) dengan HPA, PDB, antrean, dan penambahan node pool.
 
+## Alur cepat (dari git clone sampai demo)
+
+```bash
+# 1. Ambil kode
+git clone https://github.com/dev-cer/nusa-kas.git
+cd nusa-kas
+
+# 2. Buat cluster di portal Civo (Kubernetes → Create cluster, region JKT1, 3 node Medium),
+#    unduh kubeconfig dari halaman cluster, lalu:
+export KUBECONFIG=~/Downloads/civo-nusakas-demo-kubeconfig     # Windows PowerShell: $env:KUBECONFIG="$HOME\Downloads\civo-nusakas-demo-kubeconfig"
+kubectl get nodes
+
+# 3. BEFORE: deploy versi belum siap jam sibuk
+kubectl apply -k k8s/overlays/before
+kubectl -n nusakas get svc nusakas-api -w        # tunggu EXTERNAL-IP, buka http://<IP>/ dan /dashboard
+
+# 4. Load test jam makan siang (catat angka ringkasan k6)
+kubectl apply -k k6
+kubectl -n nusakas logs -f job/nusakas-lunch-rush
+
+# 5. AFTER: versi siap jam sibuk, lalu uji ulang
+kubectl -n nusakas delete job nusakas-lunch-rush
+kubectl apply -k k8s/overlays/after
+kubectl apply -k k6
+kubectl -n nusakas get hpa -w                     # replika naik; di portal tambah node pool 3 → 5
+
+# 6. Bersih-bersih
+kubectl delete namespace nusakas                  # lalu hapus cluster dari portal Civo
+```
+
+Yang dibutuhkan di laptop hanya `git` dan `kubectl` (v1.21+ sudah termasuk `-k`/kustomize). Tidak perlu Docker atau Go, karena image sudah tersedia di `ghcr.io/dev-cer/nusa-kas:latest` (pastikan package sudah **Public**, lihat langkah 0).
+
 ## Arsitektur
 
 ```
