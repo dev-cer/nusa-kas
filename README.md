@@ -55,13 +55,16 @@ cd /mnt/c/Users/<USER>/Documents/nusa-kas && git pull
 | # | Rekam di | Aksi |
 |---|---|---|
 | 1 | UI | Portal Civo → buat cluster `nusa-kas` (JKT1) sampai Active → **Download kubeconfig** |
-| 2 | Terminal | `asciinema rec -i 2 --overwrite casts/01-connect.cast -c "bash scripts/demo.sh connect"` |
-| 3 | Terminal | `asciinema rec -i 2 --overwrite casts/02-before.cast -c "bash scripts/demo.sh before"` |
-| 4 | UI | Buka kasir dan dashboard di IP yang tampil; portal → **Load Balancers** |
-| 5 | Terminal + UI | `asciinema rec -i 2 --overwrite casts/03-load-before.cast -c "bash scripts/demo.sh load"`; sambil berjalan, rekam dashboard (1 pod API, transaksi tersendat) |
-| 6 | Terminal | `asciinema rec -i 2 --overwrite casts/04-after.cast -c "bash scripts/demo.sh after"` |
-| 7 | Terminal + UI | `asciinema rec -i 2 --overwrite casts/05-load-after.cast -c "bash scripts/demo.sh load"`; saat muncul *Pod Pending*, rekam portal → **Node pools** → tambah node; rekam dashboard saat pod bertambah |
-| 8 | Terminal | Take ulang dari awal: `bash scripts/demo.sh reset` |
+| 2 | Terminal | `asciinema rec -i 2 --overwrite casts/01-start.cast -c "bash scripts/demo.sh start"`: kubeconfig → `git clone` → deploy BEFORE → URL akses |
+| 3 | UI | Buka kasir dan dashboard; portal → **Load Balancers** (blur IP di editor video atau pakai F11 untuk menyembunyikan address bar) |
+| 4 | Terminal + UI | `asciinema rec -i 2 --overwrite casts/02-load-before.cast -c "bash scripts/demo.sh load"`; sambil berjalan, rekam dashboard (1 pod API, transaksi tersendat) |
+| 5 | Terminal | `asciinema rec -i 2 --overwrite casts/03-after.cast -c "bash scripts/demo.sh after"` |
+| 6 | Terminal + UI | `asciinema rec -i 2 --overwrite casts/04-load-after.cast -c "bash scripts/demo.sh load"`; saat muncul *Pod Pending*, rekam portal → **Node pools** → tambah node; rekam dashboard saat pod bertambah |
+| 7 | Terminal | Take ulang dari awal: `bash scripts/demo.sh reset` |
+
+**Penyamaran IP:** secara default (`MASK_IP=1`) semua alamat IPv4 di output terminal diganti `xxx.xxx.xxx.xxx`, termasuk node, pod, service, external IP LoadBalancer, dan URL akses. Penyamaran ini tidak berlaku untuk browser, jadi IP di address bar perlu di-blur saat editing atau disembunyikan dengan mode layar penuh (F11). Untuk latihan tanpa penyamaran: `MASK_IP=0 bash scripts/demo.sh start`.
+
+**Clone:** `start` dan `clone` meng-clone ulang repo ke `~/nusakas-demo/nusa-kas` (folder di-reset setiap kali), lalu deploy dari folder hasil clone tersebut. Segmen berikutnya (`load`, `after`) otomatis bekerja di folder itu.
 
 Catatan:
 - `connect` otomatis mengambil file `*kubeconfig*` terbaru dari folder Downloads Windows, menyalinnya ke `~/.kube/nusa-kas.yaml`, lalu menolak file yang kosong (tanpa context). Path lain: `KUBECONFIG_SRC=/mnt/c/.../file bash scripts/demo.sh connect`.
