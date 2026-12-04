@@ -60,8 +60,9 @@ bash scripts/setup-wsl.sh
 | 3 | UI | Browser: kasir (buat 1–2 transaksi, termasuk "QRIS simulasi") dan dashboard; portal → **Load Balancers**. Tekan F11 kalau tidak memakai `DEMO_HOST` |
 | 4 | Terminal + UI | `asciinema rec -i 2 --overwrite casts/02-load-before.cast -c "bash scripts/demo.sh load"`: Langkah 5. Sambil berjalan, rekam dashboard: 1 kasir, antrean pembayaran menumpuk |
 | 5 | Terminal | `asciinema rec -i 2 --overwrite casts/03-after.cast -c "bash scripts/demo.sh after"`: Langkah 6 |
+| – | *Jangan direkam* | `bash scripts/demo.sh clear`: mengosongkan data dashboard (restart Redis) supaya angka SESUDAH terlihat bersih. Aplikasi tetap jalan |
 | 6 | Terminal + UI | `asciinema rec -i 2 --overwrite casts/04-load-after.cast -c "bash scripts/demo.sh load"`: Langkah 7. Saat muncul **"Server penuh"**, rekam portal → **Node pools** → tambah node; rekam dashboard saat kartu "Pod aktif" bertambah. Di akhir tampil kotak **SEBELUM vs SESUDAH** |
-| 7 | – | Take ulang: `bash scripts/demo.sh reset`, lalu mulai lagi dari #2 |
+| 7 | – | Take ulang: `bash scripts/demo.sh reset`, lalu mulai lagi dari #2. Sebelum take #2, jalankan juga `clear` kalau namespace masih ada, agar dashboard mulai dari nol |
 
 Catatan:
 - **Penyamaran IP** (`MASK_IP=1`, default): setiap digit IP diganti `x` dengan panjang yang sama, sehingga kolom tabel tetap rata. URL akses ditampilkan sebagai `xxx.xxx.xxx.xxx` atau `DEMO_HOST`. Alamat asli disimpan di `~/nusakas-demo/akses.txt`.
@@ -210,6 +211,7 @@ Ganti profil: `PROFILE=lunch bash scripts/demo.sh load`, atau jalankan dari lapt
 | `CHECKOUT_CPU_MS` | `15` | Simulasi beban logika bisnis per checkout (memicu HPA) |
 | `WORKER_CPU_MS` | `10` | Beban per pembayaran/struk di worker |
 | `REGION`, `CLUSTER_NAME` | `JKT1`, `lokal` | Label yang tampil di UI |
+| `TIMEZONE` | `Asia/Jakarta` | Zona waktu label jam di dashboard |
 | `SHUTDOWN_DELAY_SEC` | `5` | Jeda sebelum shutdown agar endpoint dilepas dulu |
 
 ## 5. Bersih-bersih

@@ -56,7 +56,18 @@ func (rc *redisClient) Do(args ...interface{}) (interface{}, error) {
 	return rc.do(rc.timeout, args...)
 }
 
+// do menjalankan perintah; kalau koneksi dari pool ternyata sudah putus (misalnya Redis baru
+// di-restart), dicoba sekali lagi dengan koneksi baru.
 func (rc *redisClient) do(timeout time.Duration, args ...interface{}) (interface{}, error) {
+	reply, err := rc.doOnce(timeout, args...)
+	var re redisError
+	if err != nil && !errors.As(err, &re) {
+		reply, err = rc.doOnce(timeout, args...)
+	}
+	return reply, err
+}
+
+func (rc *redisClient) doOnce(timeout time.Duration, args ...interface{}) (interface{}, error) {
 	c, err := rc.get()
 	if err != nil {
 		return nil, err

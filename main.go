@@ -23,12 +23,22 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	_ "time/tzdata" // database zona waktu ikut di-embed (image distroless tidak punya tzdata)
 )
 
 //go:embed web
 var webFS embed.FS
 
 var version = "dev"
+
+// loc: zona waktu untuk label jam di UI (default WIB). Ubah lewat env TIMEZONE.
+var loc = func() *time.Location {
+	l, err := time.LoadLocation(env("TIMEZONE", "Asia/Jakarta"))
+	if err != nil {
+		return time.UTC
+	}
+	return l
+}()
 
 const (
 	keyOrders   = "nk:orders_total"
@@ -367,7 +377,7 @@ func (a *App) checkout(w http.ResponseWriter, r *http.Request) {
 		_ = a.kv.IncrBy(minuteKey("nk:slow:", now), 1, 1200)
 	}
 	recent, _ := json.Marshal(map[string]interface{}{"id": id, "outlet": req.Outlet, "total": total,
-		"method": req.Method, "time": now.Format("15:04:05"), "pod": a.pod, "ms": elapsed.Milliseconds()})
+		"method": req.Method, "time": now.In(loc).Format("15:04:05"), "pod": a.pod, "ms": elapsed.Milliseconds()})
 	_ = a.kv.LPushTrim(keyRecent, string(recent), 25)
 
 	resp := map[string]interface{}{"order_id": id, "outlet": req.Outlet, "outlet_name": outletName(req.Outlet),
@@ -464,7 +474,7 @@ func (a *App) stats(w http.ResponseWriter, r *http.Request) {
 		sl = append(sl, minuteKey("nk:slow:", t))
 		fk = append(fk, minuteKey("nk:fail:", t))
 		ab = append(ab, minuteKey("nk:aband:", t))
-		labels = append(labels, t.Format("15:04"))
+		labels = append(labels, t.In(loc).Format("15:04"))
 	}
 	tpm, _ := a.kv.MGetInt(tk)
 	rpm, _ := a.kv.MGetInt(rk)

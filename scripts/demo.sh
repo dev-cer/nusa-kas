@@ -9,6 +9,7 @@
 #   load     : simulasi jam makan siang (k6 Job di dalam cluster JKT1)
 #   after    : deploy versi AFTER (right-sized, HPA, PDB)
 #   all      : connect → clone → before → load → after → load
+#   clear    : kosongkan data dashboard (restart Redis); aplikasi tetap jalan
 #   reset    : hapus namespace nusakas (untuk take ulang)
 #   url      : (jangan direkam) tampilkan URL asli + buka browser untuk rekaman UI
 #
@@ -345,6 +346,16 @@ url() {
   return 0
 }
 
+clear_data() {
+  use_kcfg
+  say "Kosongkan data dashboard (omzet, order, sukses/gagal). Aplikasi tetap berjalan"
+  run "kubectl -n $NS rollout restart deploy/redis"
+  run "kubectl -n $NS rollout status deploy/redis --timeout=120s"
+  # API dan worker menyambung ulang ke Redis secara otomatis; beri waktu beberapa detik.
+  sleep 5
+  artinya "dashboard kembali ke nol, siap untuk uji berikutnya."
+}
+
 reset() {
   use_kcfg
   say "Reset: hapus namespace nusakas (LoadBalancer ikut terhapus)"
@@ -358,9 +369,10 @@ case "${1:-all}" in
   before) before ;;
   load) load ;;
   after) after ;;
+  clear) clear_data ;;
   reset) reset ;;
   url) url ;;
   all) connect; clone; before; load; after; load ;;
-  *) echo "Pemakaian: bash scripts/demo.sh {start|connect|clone|before|load|after|all|reset|url}" >&2; exit 2 ;;
+  *) echo "Pemakaian: bash scripts/demo.sh {start|connect|clone|before|load|after|all|clear|reset|url}" >&2; exit 2 ;;
 esac
 printf "\n"
