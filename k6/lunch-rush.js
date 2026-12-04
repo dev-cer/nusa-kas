@@ -1,5 +1,5 @@
 // Simulasi "jam makan siang": ratusan outlet melakukan checkout bersamaan.
-// Profil: PROFILE=smoke | lunch (default) | peak
+// Profil: PROFILE=smoke | quick (±3 menit, untuk rekaman) | lunch (default) | peak
 // Jalankan lokal:  k6 run -e BASE_URL=http://<IP-LB> k6/lunch-rush.js
 // Jalankan di cluster: kubectl apply -k k6   (lihat README)
 import http from "k6/http";
@@ -10,6 +10,12 @@ const PROFILE = __ENV.PROFILE || "lunch";
 
 const profiles = {
   smoke: [{ duration: "30s", target: 10 }],
+  quick: [
+    { duration: "30s", target: 120 },
+    { duration: "30s", target: 250 },
+    { duration: "90s", target: 250 },
+    { duration: "20s", target: 0 },
+  ],
   lunch: [
     { duration: "1m", target: 100 },  // outlet mulai ramai
     { duration: "2m", target: 250 },  // jam 12.00
