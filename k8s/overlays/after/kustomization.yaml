@@ -2,6 +2,7 @@
 # resource right-sized, HPA (API 3–12, worker 2–6), PDB, sebaran pod antar-node, rolling update tanpa downtime.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+namespace: nusakas   # wajib: HPA/PDB di overlay ini juga harus masuk namespace nusakas
 resources:
   - ../../base
   - hpa.yaml

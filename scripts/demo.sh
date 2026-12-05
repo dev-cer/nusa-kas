@@ -249,6 +249,8 @@ after() {
   use_kcfg
   step 6 "Aktifkan mode siap ramai di Civo" "Kasir minimal 3, bertambah otomatis sampai 12 saat ramai"
   [[ "$AWAM" == 1 ]] || say "Deploy versi AFTER: resource right-sized, HPA API 3–12, worker 2–6, PDB, rolling update tanpa downtime"
+  # Bersihkan HPA/PDB yang dulu terlanjur terbuat di namespace default (bug manifest versi lama).
+  kubectl -n default delete hpa,pdb nusakas-api nusakas-worker --ignore-not-found >/dev/null 2>&1 || true
   run "kubectl apply -k k8s/overlays/after"
   run "kubectl -n $NS rollout status deploy/nusakas-api --timeout=240s"
   run "kubectl -n $NS get hpa"

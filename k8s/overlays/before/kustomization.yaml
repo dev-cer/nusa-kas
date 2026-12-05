@@ -2,6 +2,7 @@
 # 1 replika API dengan CPU limit kecil (throttling), 1 worker, tanpa HPA/PDB.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+namespace: nusakas   # wajib: HPA/PDB di overlay ini juga harus masuk namespace nusakas
 resources:
   - ../../base
 labels:
