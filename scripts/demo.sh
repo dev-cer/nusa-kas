@@ -36,8 +36,9 @@ if [[ -d "$WORKDIR/nusa-kas/k8s" ]]; then
   cd "$WORKDIR/nusa-kas"
   case "${1:-all}" in
     start|clone|all) ;;  # clone dibuat ulang di segmen ini
-    *) if ! git pull -q --ff-only >/dev/null 2>&1; then
-         echo "Peringatan: gagal memperbarui $WORKDIR/nusa-kas (git pull). Jalankan ulang 'start' bila perlu." >&2
+    *) # Folder ini khusus demo, jadi disamakan paksa dengan GitHub (aman walau riwayat repo berubah).
+       if ! { git fetch -q origin && git reset -q --hard '@{u}'; } >/dev/null 2>&1; then
+         echo "Peringatan: gagal memperbarui $WORKDIR/nusa-kas dari GitHub. Jalankan ulang 'start' bila perlu." >&2
        fi ;;
   esac
 else
@@ -242,6 +243,11 @@ after() {
   run "kubectl apply -k k8s/overlays/after"
   run "kubectl -n $NS rollout status deploy/nusakas-api --timeout=240s"
   run "kubectl -n $NS get hpa"
+  if ! kubectl -n $NS get hpa nusakas-api >/dev/null 2>&1; then
+    note "Peringatan: HPA nusakas-api belum ada. Cek output 'kubectl apply' di atas."
+  elif ! kubectl top pods -n $NS >/dev/null 2>&1; then
+    note "Peringatan: metrics-server belum menjawab ('kubectl top'), HPA belum bisa membaca CPU. Tunggu 1–2 menit."
+  fi
   if [[ "$AWAM" == 1 ]]; then
     artinya "Civo sekarang memantau kesibukan kasir. Kalau ramai, kasir ditambah otomatis; kalau sepi, dikurangi lagi."
   else
@@ -369,8 +375,17 @@ bandingkan() {
 
 load() {
   use_kcfg
-  local n=5 label="SEBELUM"
-  if kubectl -n $NS get hpa nusakas-api >/dev/null 2>&1; then n=7; label="SESUDAH"; fi
+  local n=5 label="SEBELUM" profil has_hpa=0
+  kubectl -n $NS get hpa nusakas-api >/dev/null 2>&1 && has_hpa=1
+  # Label ditentukan dari profil deployment (dipasang oleh overlay before/after); HPA hanya cadangan.
+  if [[ -n "$(kubectl -n $NS get deploy -l app=nusakas-api,nusakas/profile=after -o name 2>/dev/null)" ]]; then profil=after
+  elif [[ -n "$(kubectl -n $NS get deploy -l app=nusakas-api,nusakas/profile=before -o name 2>/dev/null)" ]]; then profil=before
+  else profil=""; fi
+  if [[ "$profil" == after || ( -z "$profil" && "$has_hpa" == 1 ) ]]; then n=7; label="SESUDAH"; fi
+  if [[ "$profil" == after && "$has_hpa" == 0 ]]; then
+    note "Peringatan: setelan AFTER aktif tetapi HPA tidak ditemukan, jadi kasir tidak akan bertambah otomatis."
+    note "Jalankan ulang: bash scripts/demo.sh after   (lalu cek: kubectl -n $NS get hpa)"
+  fi
   step "$n" "Uji jam sibuk: $(profil_desc)" "Simulasi dijalankan dari dalam cluster Civo Jakarta (data simulasi)"
   [[ "$AWAM" == 1 ]] || say "Load test k6 dari dalam cluster JKT1: profil $PROFILE ($(profil_desc))"
   if [[ "$AWAM" == 1 ]]; then
