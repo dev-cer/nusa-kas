@@ -69,6 +69,7 @@ Catatan:
 - `connect` mengambil `*kubeconfig*` terbaru dari folder Downloads Windows dan menampilkannya sebagai `~/Downloads/…` (nama user Windows tidak terekam). File kubeconfig yang kosong ditolak dengan pesan yang jelas.
 - `start` dan `clone` meng-clone ulang repo ke `~/nusakas-demo/nusa-kas` di setiap take; segmen berikutnya bekerja di folder itu.
 - Profil k6 default `jenjang`: beban naik 5 → 30 → 90 transaksi/detik (±4 menit). Panel pemantauan menandai fase NORMAL, RAMAI, dan PROMO. `-i 2` memangkas jeda diam di rekaman sehingga panel tetap padat.
+- Tampilan banner: `BANNER=garis` (default, garis tipis tanpa blok warna), `gelap` (latar abu gelap), `teal`, atau `biru` (versi lama yang mencolok).
 - Tempo: `TYPE_SPEED=0.05 PAUSE=2.5` untuk lebih lambat. Putar ulang: `asciinema play casts/01-start.cast`. Konversi ke GIF/MP4 untuk editing dengan [agg](https://github.com/asciinema/agg).
 - File `.cast` menyimpan semua output terminal. Skrip tidak mencetak isi kubeconfig, tetapi tetap periksa sebelum dibagikan. Jangan merekam output segmen `url`.
 

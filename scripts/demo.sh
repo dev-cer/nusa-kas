@@ -18,6 +18,7 @@
 # Env opsional:
 #   AWAM=1        (default) penjelasan bahasa awam, banner langkah, ringkasan sederhana; AWAM=0 = mode teknis
 #   MASK_IP=1     (default) semua IPv4 di output disamarkan; MASK_IP=0 untuk latihan
+#   BANNER=garis  (default) judul dengan garis tipis tanpa blok warna | gelap (latar abu gelap) | teal | biru
 #   PROFILE=jenjang (default, 5→30→90 transaksi/detik) | normal (±5/dtk) | ramai (±30/dtk) | promo (±90/dtk)
 #           profil lama berbasis outlet virtual: smoke | quick | lunch | peak
 #   TYPE_SPEED, PAUSE  tempo efek ketik dan jeda (default lebih lambat di mode awam)
@@ -47,7 +48,15 @@ fi
 TOTAL_STEPS=7
 
 C_CMT=$'\e[1;36m'; C_CMD=$'\e[1;32m'; C_DIM=$'\e[2m'; C_WARN=$'\e[1;33m'; C_OK=$'\e[1;32m'
-C_BAD=$'\e[1;31m'; C_BOX=$'\e[1;37;44m'; C_B=$'\e[1m'; C_RST=$'\e[0m'
+C_BAD=$'\e[1;31m'; C_B=$'\e[1m'; C_RST=$'\e[0m'
+BANNER="${BANNER:-garis}"
+case "$BANNER" in
+  gelap) C_BOX=$'\e[1;38;5;117;48;5;236m' ;;  # teks biru muda di latar abu gelap
+  teal)  C_BOX=$'\e[1;97;48;5;23m' ;;         # teks putih di latar teal tua
+  biru)  C_BOX=$'\e[1;37;44m' ;;              # versi lama (biru terang)
+  *)     BANNER=garis; C_BOX="" ;;
+esac
+C_RULE=$'\e[38;5;37m'                        # warna garis tema "garis" (teal lembut)
 
 # ---------- tampilan ----------
 say()      { printf "\n%s# %s%s\n" "$C_CMT" "$*" "$C_RST"; sleep "$PAUSE"; }
@@ -62,7 +71,17 @@ run()      { prompt "$1"; eval "$1" 2>&1 | mask; sleep "$PAUSE"; }
 run_here() { prompt "$1"; eval "$1"; sleep "$PAUSE"; }   # untuk cd/export (tanpa pipe)
 
 # Baris kotak berlatar biru; padding dihitung per karakter (aman untuk "·").
-box_line() { local t="$1" w="$2" pad; pad=$((w - ${#t})); ((pad < 0)) && pad=0; printf "%s%s%*s%s\n" "$C_BOX" "$t" "$pad" "" "$C_RST"; }
+box_line() {
+  local t="$1" w="$2" pad
+  if [[ "$BANNER" == garis ]]; then
+    # Baris kosong menjadi garis tipis; baris teks dicetak tebal tanpa latar.
+    if [[ -z "$t" ]]; then printf "%s%s%s\n" "$C_RULE" "$(printf '%*s' "$w" '' | sed 's/ /─/g')" "$C_RST"
+    else printf "%s%s%s\n" "$C_B" "$t" "$C_RST"; fi
+    return
+  fi
+  pad=$((w - ${#t})); ((pad < 0)) && pad=0
+  printf "%s%s%*s%s\n" "$C_BOX" "$t" "$pad" "" "$C_RST"
+}
 
 # Banner langkah besar (mode awam) atau komentar biasa (mode teknis).
 step() {
@@ -71,7 +90,9 @@ step() {
   local line="  LANGKAH $n dari $TOTAL_STEPS  ·  $title  "
   local w=${#line}; ((${#sub} + 4 > w)) && w=$((${#sub} + 4))
   printf "\n\n"; box_line "" "$w"; box_line "$line" "$w"
-  [[ -n "$sub" ]] && box_line "  $sub" "$w"
+  if [[ -n "$sub" ]]; then
+    if [[ "$BANNER" == garis ]]; then printf "%s  %s%s\n" "$C_DIM" "$sub" "$C_RST"; else box_line "  $sub" "$w"; fi
+  fi
   box_line "" "$w"
   sleep "$PAUSE"
 }
