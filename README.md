@@ -73,6 +73,33 @@ Catatan:
 - Tempo: `TYPE_SPEED=0.05 PAUSE=2.5` untuk lebih lambat. Putar ulang: `asciinema play casts/01-start.cast`. Konversi ke GIF/MP4 untuk editing dengan [agg](https://github.com/asciinema/agg).
 - File `.cast` menyimpan semua output terminal. Skrip tidak mencetak isi kubeconfig, tetapi tetap periksa sebelum dibagikan. Jangan merekam output segmen `url`.
 
+## Serah terima ke tim konten (video raw)
+
+Ubah semua rekaman terminal menjadi MP4 1920×1080, 30 fps, tanpa efek tambahan:
+```bash
+python3 scripts/cast2mp4.py casts/*.cast --outdir video-raw
+```
+Opsi: `--size 3840x2160` (4K), `--fps 60`, `--no-cursor`. Alatnya (ffmpeg, pyte, pillow) sudah dipasang oleh `scripts/setup-wsl.sh`. Folder `video-raw/` bisa langsung dibuka dari Windows di `Documents\nusa-kas\video-raw`.
+
+Isi paket untuk tim konten:
+
+| File | Isi | Scene di naskah v2 |
+|---|---|---|
+| `video-raw/01-start.mp4` | Langkah 1–4: kubeconfig → git clone → pasang aplikasi → alamat akses | Scene 4 |
+| `video-raw/02-load-before.mp4` | Langkah 5: beban 5 → 30 → 90 transaksi/detik, setelan awal kewalahan | Scene 3 |
+| `video-raw/03-after.mp4` | Langkah 6: aktifkan mode siap ramai (HPA, PDB) | Scene 5 (awal) |
+| `video-raw/04-load-after.mp4` | Langkah 7: kasir bertambah otomatis, hasil, SEBELUM vs SESUDAH | Scene 5–6 |
+| `ui-*.mp4` (screen recorder) | Portal Civo (buat cluster, Load Balancers, Node pools), kasir, dashboard | Scene 1–6 |
+| `casts/*.cast` | Rekaman terminal asli, bisa diputar ulang dengan `asciinema play` | Arsip |
+
+Saran nama file rekaman UI: `ui-01-portal-buat-cluster`, `ui-02-kasir-transaksi`, `ui-03-dashboard-before`, `ui-04-portal-node-pools`, `ui-05-dashboard-after`.
+
+Catatan untuk editor:
+- Jeda diam lebih dari 2 detik sudah dipangkas saat merekam (`-i 2`), jadi durasi video lebih pendek daripada waktu nyata. Tetap pakai angka waktu yang tampil di panel (0:00–3:40) sebagai acuan cerita.
+- IP sudah disamarkan di terminal. Di rekaman UI, blur address bar kalau tidak memakai `DEMO_HOST` atau layar penuh.
+- Label "aplikasi demo, data simulasi" wajib tetap terlihat atau ditambahkan sebagai teks layar.
+- Angka di video hanya dari kotak hasil k6 rekaman JKT1 ini.
+
 ## Arsitektur
 
 ```

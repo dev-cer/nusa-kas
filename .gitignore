@@ -3,3 +3,4 @@
 kubeconfig*
 civo-*.yaml
 summary.json
+video-raw/
