@@ -71,7 +71,10 @@ export default function () {
   if (!ok) {
     // Seperti aplikasi kasir sungguhan: laporkan transaksi gagal ke server (telemetri sisi klien).
     const reason = res.status === 0 ? "timeout" : "http_" + res.status;
-    http.post(`${BASE}/api/events`, JSON.stringify({ type: "checkout_failed", reason }), { headers, timeout: "15s", tags: { name: "event" } });
+    const body = JSON.stringify({ type: "checkout_failed", reason });
+    const ev = { headers, timeout: "15s", tags: { name: "event" } };
+    // Coba ulang sekali bila laporan tidak sampai (server sedang sangat sibuk).
+    if (http.post(`${BASE}/api/events`, body, ev).status !== 202) { sleep(1); http.post(`${BASE}/api/events`, body, ev); }
   }
   if (ok && method === "qris") {
     sleep(0.5 + Math.random()); // pelanggan scan QR

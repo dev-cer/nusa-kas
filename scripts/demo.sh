@@ -31,7 +31,18 @@ SCRIPT_REPO="$(cd "$(dirname "$0")/.." && pwd)"
 WORKDIR="${WORKDIR:-$HOME/nusakas-demo}"
 REPO_URL="${REPO_URL:-https://github.com/dev-cer/nusa-kas.git}"
 # Segmen lanjutan memakai hasil clone di WORKDIR bila ada, agar konsisten dengan rekaman.
-if [[ -d "$WORKDIR/nusa-kas/k8s" ]]; then cd "$WORKDIR/nusa-kas"; else cd "$SCRIPT_REPO"; fi
+# Clone itu diperbarui diam-diam (git pull) supaya manifest dan skrip k6 selalu versi terbaru.
+if [[ -d "$WORKDIR/nusa-kas/k8s" ]]; then
+  cd "$WORKDIR/nusa-kas"
+  case "${1:-all}" in
+    start|clone|all) ;;  # clone dibuat ulang di segmen ini
+    *) if ! git pull -q --ff-only >/dev/null 2>&1; then
+         echo "Peringatan: gagal memperbarui $WORKDIR/nusa-kas (git pull). Jalankan ulang 'start' bila perlu." >&2
+       fi ;;
+  esac
+else
+  cd "$SCRIPT_REPO"
+fi
 
 NS=nusakas
 KCFG="$HOME/.kube/nusa-kas.yaml"
@@ -300,6 +311,10 @@ hasil_awam() {
   local reqs p95 fpct failed ok rps
   reqs=$(json_field "$js" checkouts); p95=$(json_field "$js" p95_ms); fpct=$(json_field "$js" failed_pct)
   failed=$(json_field "$js" failed); ok=$(json_field "$js" thresholds_ok); rps=$(json_field "$js" checkout_rps)
+  if [[ -z "$reqs" ]]; then
+    note "Ringkasan k6 berformat lama (skrip k6 belum terbaru). Angka bisa tidak cocok dengan dashboard."
+    reqs=$(json_field "$js" reqs); rps=$(json_field "$js" rps)
+  fi
   local p95s; p95s=$(waktu "$p95")
   local fp; fp=$(tr . , <<<"${fpct:-0}")
   local w=58
