@@ -79,7 +79,9 @@ Ubah semua rekaman terminal menjadi MP4 1920×1080, 30 fps, tanpa efek tambahan:
 ```bash
 python3 scripts/cast2mp4.py casts/*.cast --outdir video-raw
 ```
-Opsi: `--size 3840x2160` (4K), `--fps 60`, `--no-cursor`. Alatnya (ffmpeg, pyte, pillow) sudah dipasang oleh `scripts/setup-wsl.sh`. Folder `video-raw/` bisa langsung dibuka dari Windows di `Documents\nusa-kas\video-raw`.
+Opsi: `--size 3840x2160` (4K), `--fps 60`, `--no-cursor`.
+- **Bingkai otomatis** (default): font dipas ke kolom yang benar-benar terpakai, dan terminal yang tinggi ditampilkan ±34 baris terakhir mengikuti kursor, supaya teks tetap besar walau terminal saat merekam lebar. Matikan dengan `--no-autofit`.
+- **Rekaman tanpa `-i 2`?** Pangkas jeda diam saat konversi: `python3 scripts/cast2mp4.py casts/02-load-before.cast --idle-limit 2 --suffix=-ringkas` (load test ±4 menit menjadi ±1 menit). Alatnya (ffmpeg, pyte, pillow) sudah dipasang oleh `scripts/setup-wsl.sh`. Folder `video-raw/` bisa langsung dibuka dari Windows di `Documents\nusa-kas\video-raw`.
 
 Isi paket untuk tim konten:
 

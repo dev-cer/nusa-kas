@@ -9,6 +9,7 @@ Pemakaian:
   python3 scripts/cast2mp4.py casts/01-start.cast                 # → casts/01-start.mp4
   python3 scripts/cast2mp4.py casts/*.cast --outdir video-raw     # banyak file sekaligus
   python3 scripts/cast2mp4.py casts/02-load-before.cast --size 3840x2160 --fps 60
+  python3 scripts/cast2mp4.py casts/*.cast --idle-limit 2 --suffix=-ringkas   # pangkas jeda diam
 
 Butuh: python3, ffmpeg, dan paket pip `pyte` + `pillow`
   (WSL: sudo apt install -y ffmpeg python3-pip && pip install --user pyte pillow)
@@ -83,18 +84,40 @@ def color(value, default, bold=False, background=False):
     return BASE16.get(name, default)
 
 
-def read_cast(path):
+def read_cast(path, idle_limit=0.0):
     with open(path, encoding="utf-8") as f:
         header = json.loads(f.readline())
-        events = []
+        events, prev, shift = [], 0.0, 0.0
         for line in f:
             line = line.strip()
             if not line:
                 continue
             ev = json.loads(line)
             if len(ev) >= 3 and ev[1] == "o":
-                events.append((float(ev[0]), ev[2]))
+                t = float(ev[0])
+                # pangkas jeda diam yang lebih lama dari idle_limit (seperti asciinema rec -i)
+                if idle_limit > 0 and t - prev > idle_limit:
+                    shift += (t - prev) - idle_limit
+                prev = t
+                events.append((t - shift, ev[2]))
     return header, events
+
+
+def scan_used(events, cols, rows):
+    """Cari kolom terjauh yang pernah berisi teks, agar font bisa dibuat lebih besar."""
+    screen = pyte.Screen(cols, rows)
+    stream = pyte.Stream(screen)
+    used = 1
+    for _, data in events:
+        stream.feed(data)
+        for y in screen.dirty:
+            row = screen.buffer[y]
+            for x in range(cols - 1, used - 1, -1):
+                if (row[x].data or " ") != " " or (row[x].bg not in (None, "default")):
+                    used = x + 1
+                    break
+        screen.dirty.clear()
+    return min(cols, used + 2)
 
 
 def fit_font(cols, rows, width, height, pad, font_path):
@@ -110,14 +133,32 @@ def fit_font(cols, rows, width, height, pad, font_path):
     return 8, font.getlength("M"), int(8 * 1.28)
 
 
-def render(screen, fonts, cw, lh, ox, oy, width, height, show_cursor):
+def view_top(screen, view_rows):
+    """Baris awal jendela tampilan: ikuti kursor/baris terakhir yang terisi (seperti kamera)."""
+    if view_rows >= screen.lines:
+        return 0
+    last = screen.cursor.y
+    for y in range(screen.lines - 1, -1, -1):
+        if any((c.data or " ") != " " for c in screen.buffer[y].values()):
+            last = max(last, y)
+            break
+    return max(0, last - view_rows + 1)
+
+
+def render(screen, fonts, cw, lh, ox, oy, width, height, show_cursor, view_cols=None, view_rows=None):
     """Kembalikan (frame dengan kursor, frame tanpa kursor) sebagai bytes RGB."""
     img = Image.new("RGB", (width, height), BG)
     draw = ImageDraw.Draw(img)
-    for y in range(screen.lines):
+    vcols = view_cols or screen.columns
+    vrows = view_rows or screen.lines
+    top = view_top(screen, vrows)
+    for vy in range(vrows):
+        y = top + vy
+        if y >= screen.lines:
+            break
         row = screen.buffer[y]
         x = 0
-        while x < screen.columns:
+        while x < vcols:
             ch = row[x]
             fg = color(ch.fg, FG, ch.bold)
             bg = color(ch.bg, BG, background=True)
@@ -127,7 +168,7 @@ def render(screen, fonts, cw, lh, ox, oy, width, height, show_cursor):
             # gabungkan karakter berurutan dengan gaya sama menjadi satu run
             start, text = x, [ch.data or " "]
             x += 1
-            while x < screen.columns:
+            while x < vcols:
                 c2 = row[x]
                 f2, b2 = color(c2.fg, FG, c2.bold), color(c2.bg, BG, background=True)
                 if c2.reverse:
@@ -136,7 +177,7 @@ def render(screen, fonts, cw, lh, ox, oy, width, height, show_cursor):
                     break
                 text.append(c2.data or " ")
                 x += 1
-            px, py = ox + start * cw, oy + y * lh
+            px, py = ox + start * cw, oy + vy * lh
             if bg != BG:
                 draw.rectangle([px, py, ox + x * cw, py + lh], fill=bg)
             s = "".join(text)
@@ -148,24 +189,26 @@ def render(screen, fonts, cw, lh, ox, oy, width, height, show_cursor):
                         draw.text((px + i * cw, py + (lh - f.size) * 0.45), c, font=f, fill=fg)
     off = img.tobytes()
     on = off
-    if show_cursor and not screen.cursor.hidden:
-        cx, cy = ox + screen.cursor.x * cw, oy + screen.cursor.y * lh
+    if show_cursor and not screen.cursor.hidden and top <= screen.cursor.y < top + vrows and screen.cursor.x < vcols:
+        cx, cy = ox + screen.cursor.x * cw, oy + (screen.cursor.y - top) * lh
         draw.rectangle([cx, cy + lh * 0.1, cx + cw, cy + lh * 0.92], outline=CURSOR, width=2)
         on = img.tobytes()
     return on, off
 
 
-def convert(path, out, width, height, fps, speed, pad, cursor):
-    header, events = read_cast(path)
+def convert(path, out, width, height, fps, speed, pad, cursor, idle_limit=0.0, max_rows=34, autofit=True):
+    header, events = read_cast(path, idle_limit)
     cols, rows = int(header.get("width", 100)), int(header.get("height", 30))
+    view_cols = scan_used(events, cols, rows) if autofit else cols
+    view_rows = min(rows, max_rows) if autofit else rows
     font_path = first_existing(FONT_CANDIDATES)
     if not font_path:
         sys.exit("Font monospace tidak ditemukan (pasang fonts-dejavu-core).")
     bold_path = first_existing(FONT_BOLD_CANDIDATES) or font_path
-    size, cw, lh = fit_font(cols, rows, width, height, pad, font_path)
+    size, cw, lh = fit_font(view_cols, view_rows, width, height, pad, font_path)
     fonts = (ImageFont.truetype(font_path, size), ImageFont.truetype(bold_path, size))
-    ox = int((width - cols * cw) / 2)
-    oy = int((height - rows * lh) / 2)
+    ox = int((width - view_cols * cw) / 2)
+    oy = int((height - view_rows * lh) / 2)
 
     screen = pyte.Screen(cols, rows)
     stream = pyte.Stream(screen)
@@ -185,7 +228,7 @@ def convert(path, out, width, height, fps, speed, pad, cursor):
             idx += 1
             dirty = True
         if dirty or frames is None:  # gambar ulang hanya bila isi layar berubah
-            frames = render(screen, fonts, cw, lh, ox, oy, width, height, cursor)
+            frames = render(screen, fonts, cw, lh, ox, oy, width, height, cursor, view_cols, view_rows)
             dirty = False
         blink_on = (n // max(1, fps // 2)) % 2 == 0
         ff.stdin.write(frames[0] if blink_on else frames[1])
@@ -206,6 +249,10 @@ def main():
     ap.add_argument("--speed", type=float, default=1.0, help="kecepatan putar (1 = asli)")
     ap.add_argument("--pad", type=int, default=60, help="jarak tepi dalam piksel")
     ap.add_argument("--no-cursor", action="store_true", help="sembunyikan kursor berkedip")
+    ap.add_argument("--idle-limit", type=float, default=0, help="pangkas jeda diam lebih dari N detik (0 = tidak)")
+    ap.add_argument("--rows", type=int, default=34, help="maksimal baris yang ditampilkan (bingkai otomatis)")
+    ap.add_argument("--no-autofit", action="store_true", help="tampilkan seluruh ukuran terminal apa adanya")
+    ap.add_argument("--suffix", default="", help="akhiran nama file hasil, mis. -ringkas")
     a = ap.parse_args()
     if not shutil.which("ffmpeg"):
         sys.exit("ffmpeg belum terpasang (WSL: sudo apt install -y ffmpeg)")
@@ -213,8 +260,9 @@ def main():
     for c in a.casts:
         outdir = a.outdir or os.path.dirname(os.path.abspath(c))
         os.makedirs(outdir, exist_ok=True)
-        out = os.path.join(outdir, os.path.splitext(os.path.basename(c))[0] + ".mp4")
-        convert(c, out, width, height, a.fps, a.speed, a.pad, not a.no_cursor)
+        out = os.path.join(outdir, os.path.splitext(os.path.basename(c))[0] + a.suffix + ".mp4")
+        convert(c, out, width, height, a.fps, a.speed, a.pad, not a.no_cursor,
+                a.idle_limit, a.rows, not a.no_autofit)
 
 
 if __name__ == "__main__":

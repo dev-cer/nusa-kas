@@ -223,6 +223,15 @@ before() {
   use_kcfg
   step 3 "Pasang aplikasi ke Civo (pengaturan awal)" "1 kasir digital dengan tenaga terbatas, belum bisa bertambah otomatis"
   [[ "$AWAM" == 1 ]] || say "Deploy NusaKas versi BEFORE: 1 replika API, CPU dibatasi 100m, tanpa autoscaling"
+  # Setelan BEFORE tidak punya HPA/PDB; hapus sisa dari setelan AFTER (kalau take diulang),
+  # supaya kasir benar-benar hanya 1 dan tidak ditambah otomatis.
+  if kubectl -n $NS get hpa,pdb -o name 2>/dev/null | grep -q .; then
+    if [[ "$AWAM" == 1 ]]; then
+      kubectl -n $NS delete hpa,pdb --all --ignore-not-found >/dev/null 2>&1 || true
+    else
+      run "kubectl -n $NS delete hpa,pdb --all --ignore-not-found"
+    fi
+  fi
   run "kubectl apply -k k8s/overlays/before"
   run "kubectl -n $NS rollout status deploy/nusakas-api --timeout=180s"
   if [[ "$AWAM" == 1 ]]; then
@@ -257,7 +266,7 @@ after() {
 }
 
 monitor() {
-  local st api_run api_pend wk nodes logs prog vus el rep prev_rep="" tps tpsi ph_rank ph_name ph_nom prev_ph=0
+  local st api_run api_pend wk nodes logs prog vus el rep prev_rep="" tps tpsi ph_rank ph_name ph_nom prev_ph=0 last_prog="" last_tps=""
   while :; do
     st=$(kubectl -n $NS get job nusakas-lunch-rush -o jsonpath='{.status.succeeded}/{.status.failed}' 2>/dev/null || echo "/")
     [[ "$st" == 1/* || "$st" == */1 ]] && break
@@ -265,14 +274,22 @@ monitor() {
     api_pend=$(count_pods nusakas-api Pending)
     wk=$(count_pods nusakas-worker Running)
     nodes=$(count_nodes)
-    logs=$(kubectl -n $NS logs job/nusakas-lunch-rush --tail=60 2>/dev/null || true)
+    # Ambil log 30 detik terakhir lalu saring baris progres; saat server kewalahan k6 mencetak
+    # ribuan peringatan "Request Failed" yang bisa menenggelamkan baris progres.
+    logs=$(kubectl -n $NS logs job/nusakas-lunch-rush --since=30s 2>/dev/null | grep -E '^running|iters/s' || true)
     prog=$(grep -E '^running' <<<"$logs" | tail -1 || true)
     tps=$(grep -oE '[0-9]+\.[0-9]+ iters/s' <<<"$logs" | tail -1 | cut -d' ' -f1 || true)
+    # Bila tetap tidak terbaca, pakai nilai terakhir agar panel tidak menampilkan 0:00
+    if [[ -z "$prog" && -n "${last_prog:-}" ]]; then prog="$last_prog"; fi
+    if [[ -z "$tps" && -n "${last_tps:-}" ]]; then tps="$last_tps"; fi
+    [[ -n "$prog" ]] && last_prog="$prog"
+    [[ -n "$tps" ]] && last_tps="$tps"
     tpsi=$(awk -v v="${tps:-0}" 'BEGIN{printf "%d", v + 0.5}')
     vus=$(sed -nE 's/.* ([0-9]+)\/[0-9]+ VUs.*/\1/p' <<<"$prog"); vus=$((10#${vus:-0}))
     el=$(sed -nE 's/^running \(([0-9]+m[0-9]+)\.[0-9]s\).*/\1/p' <<<"$prog"); el=${el/m/:}; el=${el:-0:00}
     rep=$(kubectl -n $NS get hpa nusakas-api -o jsonpath='{.status.desiredReplicas}' 2>/dev/null || true)
 
+    if [[ -z "$prog" && -z "$tps" ]]; then sleep 3; continue; fi   # k6 belum mulai
     if [[ "$AWAM" == 1 ]]; then
       if [[ -n "$tps" ]]; then
         read -r ph_rank ph_name ph_nom <<<"$(fase "$tpsi")"
