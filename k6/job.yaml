@@ -17,7 +17,7 @@ spec:
           image: grafana/k6:0.54.0
           args: ["run", "/scripts/lunch-rush.js"]
           env:
-            - {name: PROFILE, value: quick}
+            - {name: PROFILE, value: jenjang}
             - {name: BASE_URL, value: "http://nusakas-api.nusakas.svc.cluster.local"}
           resources:
             requests: {cpu: 500m, memory: 256Mi}

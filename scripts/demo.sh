@@ -6,7 +6,7 @@
 #   connect  : pakai kubeconfig hasil "Download kubeconfig" dari portal Civo
 #   clone    : git clone repo ke folder kerja demo
 #   before   : deploy versi BEFORE (1 replika, CPU 100m)
-#   load     : simulasi jam makan siang (k6 Job di dalam cluster JKT1)
+#   load     : simulasi jam sibuk, default beban 5 → 30 → 90 transaksi/detik (k6 Job di cluster JKT1)
 #   after    : deploy versi AFTER (right-sized, HPA, PDB)
 #   all      : connect → clone → before → load → after → load
 #   clear    : kosongkan data dashboard (restart Redis); aplikasi tetap jalan
@@ -18,7 +18,8 @@
 # Env opsional:
 #   AWAM=1        (default) penjelasan bahasa awam, banner langkah, ringkasan sederhana; AWAM=0 = mode teknis
 #   MASK_IP=1     (default) semua IPv4 di output disamarkan; MASK_IP=0 untuk latihan
-#   PROFILE=quick (default) | smoke | lunch | peak
+#   PROFILE=jenjang (default, 5→30→90 transaksi/detik) | normal (±5/dtk) | ramai (±30/dtk) | promo (±90/dtk)
+#           profil lama berbasis outlet virtual: smoke | quick | lunch | peak
 #   TYPE_SPEED, PAUSE  tempo efek ketik dan jeda (default lebih lambat di mode awam)
 #   DEMO_HOST=nusakas-demo.example.com  nama domain (A record → IP LoadBalancer) yang ditampilkan sebagai URL
 #   KUBECONFIG_SRC=/path/file   WORKDIR=~/nusakas-demo
@@ -35,7 +36,8 @@ NS=nusakas
 KCFG="$HOME/.kube/nusa-kas.yaml"
 AWAM="${AWAM:-1}"
 MASK_IP="${MASK_IP:-1}"
-PROFILE="${PROFILE:-quick}"
+PROFILE="${PROFILE:-jenjang}"
+JOB_DEFAULT_PROFILE=jenjang   # nilai PROFILE di k6/job.yaml
 DEMO_HOST="${DEMO_HOST:-}"
 if [[ "$AWAM" == 1 ]]; then
   TYPE_SPEED="${TYPE_SPEED:-0.035}"; PAUSE="${PAUSE:-1.8}"
@@ -96,6 +98,19 @@ use_kcfg() {
     exit 1
   fi
   export KUBECONFIG="$KCFG"
+}
+
+profil_desc() {
+  case "$PROFILE" in
+    jenjang) echo "beban naik bertahap: 5 → 30 → 90 transaksi/detik" ;;
+    normal) echo "beban jam sibuk biasa: ±5 transaksi/detik (±10.000 transaksi/hari)" ;;
+    ramai) echo "beban ramai: ±30 transaksi/detik" ;;
+    promo) echo "beban lonjakan promo: ±90 transaksi/detik" ;;
+    *) echo "profil $PROFILE (outlet virtual)" ;;
+  esac
+}
+fase() { # $1 = transaksi/detik (bilangan bulat) → "peringkat NAMA nominal"
+  if (($1 <= 0)); then echo "0 - 0"; elif (($1 <= 8)); then echo "1 NORMAL 5"; elif (($1 <= 40)); then echo "2 RAMAI 30"; else echo "3 PROMO 90"; fi
 }
 
 # ---------- segmen ----------
@@ -204,7 +219,7 @@ after() {
 }
 
 monitor() {
-  local st api_run api_pend wk nodes prog vus el rep prev_rep="" hpa_line
+  local st api_run api_pend wk nodes logs prog vus el rep prev_rep="" tps tpsi ph_rank ph_name ph_nom prev_ph=0
   while :; do
     st=$(kubectl -n $NS get job nusakas-lunch-rush -o jsonpath='{.status.succeeded}/{.status.failed}' 2>/dev/null || echo "/")
     [[ "$st" == 1/* || "$st" == */1 ]] && break
@@ -212,14 +227,28 @@ monitor() {
     api_pend=$(count_pods nusakas-api Pending)
     wk=$(count_pods nusakas-worker Running)
     nodes=$(count_nodes)
-    prog=$(kubectl -n $NS logs job/nusakas-lunch-rush --tail=50 2>/dev/null | grep -E '^running' | tail -1 || true)
+    logs=$(kubectl -n $NS logs job/nusakas-lunch-rush --tail=60 2>/dev/null || true)
+    prog=$(grep -E '^running' <<<"$logs" | tail -1 || true)
+    tps=$(grep -oE '[0-9]+\.[0-9]+ iters/s' <<<"$logs" | tail -1 | cut -d' ' -f1 || true)
+    tpsi=$(awk -v v="${tps:-0}" 'BEGIN{printf "%d", v + 0.5}')
     vus=$(sed -nE 's/.* ([0-9]+)\/[0-9]+ VUs.*/\1/p' <<<"$prog"); vus=$((10#${vus:-0}))
     el=$(sed -nE 's/^running \(([0-9]+m[0-9]+)\.[0-9]s\).*/\1/p' <<<"$prog"); el=${el/m/:}; el=${el:-0:00}
     rep=$(kubectl -n $NS get hpa nusakas-api -o jsonpath='{.status.desiredReplicas}' 2>/dev/null || true)
 
     if [[ "$AWAM" == 1 ]]; then
-      printf "%s %5s %s  Outlet ramai: %s%3s%s  │  Kasir aktif: %s%2s%s" "$C_DIM" "$el" "$C_RST" "$C_B" "$vus" "$C_RST" "$C_B" "$api_run" "$C_RST"
-      [[ "$api_pend" -gt 0 ]] && printf " %s(+%s menunggu tempat)%s" "$C_WARN" "$api_pend" "$C_RST"
+      if [[ -n "$tps" ]]; then
+        read -r ph_rank ph_name ph_nom <<<"$(fase "$tpsi")"
+        # Umumkan fase hanya saat beban naik ke tingkat berikutnya (bukan saat turun di akhir).
+        if ((ph_rank > ${prev_ph:-0})); then
+          printf "\n   %s▶ Fase %s: beban naik ke ±%s transaksi per detik%s\n" "$C_CMT" "$ph_name" "$ph_nom" "$C_RST"
+          prev_ph="$ph_rank"
+        fi
+        printf "%s %5s %s  Beban: %s%3s transaksi/detik%s" "$C_DIM" "$el" "$C_RST" "$C_B" "$tpsi" "$C_RST"
+      else
+        printf "%s %5s %s  Outlet ramai: %s%3s%s" "$C_DIM" "$el" "$C_RST" "$C_B" "$vus" "$C_RST"
+      fi
+      printf "  │  Kasir aktif: %s%2s%s" "$C_B" "$api_run" "$C_RST"
+      [[ "$api_pend" -gt 0 ]] && printf " %s(+%s antre)%s" "$C_WARN" "$api_pend" "$C_RST"
       printf "  │  Pemroses bayar: %s  │  Server: %s\n" "$wk" "$nodes"
       if [[ -n "$rep" && -n "$prev_rep" && "$rep" -gt "$prev_rep" ]]; then
         printf "        %s↑ Civo menambah kasir otomatis: %s → %s%s\n" "$C_OK" "$prev_rep" "$rep" "$C_RST"
@@ -232,6 +261,7 @@ monitor() {
       kubectl -n $NS get hpa -o jsonpath='{range .items[*]}{.metadata.name} {.status.currentReplicas} {.spec.maxReplicas} {.status.currentMetrics[0].resource.current.averageUtilization}{"\n"}{end}' 2>/dev/null \
         | awk 'NF>=3 {printf "  HPA %-15s replika %s/%s  CPU %s (target 60%%)\n", $1, $2, $3, ($4==""?"-":$4"%")}' || true
       [[ -n "$prog" ]] && printf "  k6 %s\n" "$prog"
+      [[ -n "$tps" ]] && printf "  k6 target laju: %s checkout/detik\n" "$tps"
       [[ "$api_pend" -gt 0 ]] && note "  Pod Pending: kapasitas node penuh → tambah node pool di portal Civo"
     fi
     [[ -n "$rep" ]] && prev_rep="$rep"
@@ -239,34 +269,38 @@ monitor() {
   done
 }
 
+# Waktu tunggu dalam bahasa awam: "kurang dari 0,1 detik", "0,4 detik", "5,0 detik".
+waktu() { awk -v v="${1:-0}" 'BEGIN{ if (v < 100) print "kurang dari 0,1 detik"; else { s=sprintf("%.1f detik", v/1000); gsub(/\./, ",", s); print s } }'; }
+
 json_field() { sed -nE "s/.*\"$2\":(\"?)([^,\"}]*)\1.*/\2/p" <<<"$1"; }
 
 hasil_awam() {
   local js="$1" label="$2"
   local reqs p95 fpct failed ok rps
-  reqs=$(json_field "$js" reqs); p95=$(json_field "$js" p95_ms); fpct=$(json_field "$js" failed_pct)
-  failed=$(json_field "$js" failed); ok=$(json_field "$js" thresholds_ok); rps=$(json_field "$js" rps)
-  local p95s; p95s=$(awk -v v="${p95:-0}" 'BEGIN{printf "%.1f", v/1000}' | tr . ,)
+  reqs=$(json_field "$js" checkouts); p95=$(json_field "$js" p95_ms); fpct=$(json_field "$js" failed_pct)
+  failed=$(json_field "$js" failed); ok=$(json_field "$js" thresholds_ok); rps=$(json_field "$js" checkout_rps)
+  local p95s; p95s=$(waktu "$p95")
   local fp; fp=$(tr . , <<<"${fpct:-0}")
   local w=58
-  printf "\n"; box_line "" "$w"; box_line "  HASIL SIMULASI JAM MAKAN SIANG · $label" "$w"; box_line "" "$w"
-  printf "  Transaksi diproses           : %s%s%s (%s per detik)\n" "$C_B" "$(ribuan "$reqs")" "$C_RST" "$(tr . , <<<"$rps")"
-  printf "  Waktu tunggu checkout*       : %s%s detik%s\n" "$C_B" "$p95s" "$C_RST"
+  printf "\n"; box_line "" "$w"; box_line "  HASIL SIMULASI JAM SIBUK · $label" "$w"; box_line "" "$w"
+  printf "  Beban simulasi               : %s\n" "$(profil_desc)"
+  printf "  Checkout diproses            : %s%s%s (rata-rata %s per detik)\n" "$C_B" "$(ribuan "$reqs")" "$C_RST" "$(tr . , <<<"$rps")"
+  printf "  Waktu tunggu checkout*       : %s%s%s\n" "$C_B" "$p95s" "$C_RST"
   if awk -v f="${fpct:-0}" 'BEGIN{exit !(f>=1)}'; then
-    printf "  Transaksi gagal              : %s%s%% (%s transaksi)%s\n" "$C_BAD" "$fp" "$failed" "$C_RST"
+    printf "  Checkout gagal               : %s%s%% (%s transaksi)%s\n" "$C_BAD" "$fp" "$(ribuan "$failed")" "$C_RST"
   else
-    printf "  Transaksi gagal              : %s%s%% (%s transaksi)%s\n" "$C_OK" "$fp" "$failed" "$C_RST"
+    printf "  Checkout gagal               : %s%s%% (%s transaksi)%s\n" "$C_OK" "$fp" "$(ribuan "$failed")" "$C_RST"
   fi
   printf "  %s* 95%% pelanggan menunggu kurang dari angka ini%s\n\n" "$C_DIM" "$C_RST"
   local gagal_txt="tidak ada transaksi yang gagal"
-  awk -v f="${fpct:-0}" 'BEGIN{exit !(f>0)}' && gagal_txt="$failed transaksi gagal"
+  awk -v f="${fpct:-0}" 'BEGIN{exit !(f>0)}' && gagal_txt="$(ribuan "$failed") transaksi gagal"
   awk -v f="${fpct:-0}" 'BEGIN{exit !(f>=5)}' && gagal_txt="banyak transaksi gagal ($fp%)"
   if [[ "$ok" == true ]]; then
-    artinya "lancar. Pelanggan terlayani dalam ${p95s} detik dan ${gagal_txt}, walau ratusan outlet ramai bersamaan."
+    artinya "lancar. Pelanggan terlayani dalam ${p95s} dan ${gagal_txt}, bahkan saat beban promo."
   elif awk -v f="${fpct:-0}" -v p="${p95:-0}" 'BEGIN{exit !(f>=5 || p>=3000)}'; then
-    explain "$C_BAD" "✗ Artinya:" "kasir kewalahan. Pelanggan bisa menunggu sampai $p95s detik di kasir, dan $gagal_txt."
+    explain "$C_BAD" "✗ Artinya:" "kasir kewalahan. Pelanggan bisa menunggu sampai $p95s di kasir, dan $gagal_txt."
   else
-    explain "$C_WARN" "! Artinya:" "mulai melambat. Sebagian pelanggan menunggu $p95s detik, dan $gagal_txt."
+    explain "$C_WARN" "! Artinya:" "mulai melambat. Sebagian pelanggan menunggu $p95s, dan $gagal_txt."
   fi
   sleep "$PAUSE"
   echo "$js" > "$WORKDIR/.hasil-$label.json" 2>/dev/null || true
@@ -278,39 +312,44 @@ hasil_awam() {
 bandingkan() {
   local b="$1" a="$2"
   local rb ra pb pa fb fa
-  rb=$(json_field "$b" reqs); ra=$(json_field "$a" reqs)
+  rb=$(json_field "$b" checkouts); ra=$(json_field "$a" checkouts)
   pb=$(json_field "$b" p95_ms); pa=$(json_field "$a" p95_ms)
   fb=$(json_field "$b" failed_pct); fa=$(json_field "$a" failed_pct)
-  local kali; kali=$(awk -v a="${ra:-0}" -v b="${rb:-1}" 'BEGIN{if(b<1)b=1; printf "%.1f", a/b}' | tr . ,)
-  local sb sa; sb=$(awk -v v="${pb:-0}" 'BEGIN{printf "%.1f", v/1000}' | tr . ,); sa=$(awk -v v="${pa:-0}" 'BEGIN{printf "%.1f", v/1000}' | tr . ,)
+  local gb ga; gb=$(json_field "$b" failed); ga=$(json_field "$a" failed)
+  local kali; kali=$(awk -v a="${ra:-0}" -v b="${rb:-1}" -v ga="${ga:-0}" -v gb="${gb:-0}" 'BEGIN{x=b-gb; if(x<1)x=1; printf "%.1f", (a-ga)/x}' | tr . ,)
+  local sb sa; sb=$(waktu "$pb"); sa=$(waktu "$pa")
   local w=58
   printf "\n"; box_line "" "$w"; box_line "  SEBELUM vs SESUDAH di Civo Kubernetes" "$w"; box_line "" "$w"
   printf "  %-22s %14s %16s\n" "" "SEBELUM" "SESUDAH"
-  printf "  %-22s %14s %s%16s%s\n" "Transaksi diproses" "$(ribuan "$rb")" "$C_OK" "$(ribuan "$ra")" "$C_RST"
-  printf "  %-22s %14s %s%16s%s\n" "Waktu tunggu checkout" "$sb detik" "$C_OK" "$sa detik" "$C_RST"
-  printf "  %-22s %14s %s%16s%s\n\n" "Transaksi gagal" "$(tr . , <<<"$fb")%" "$C_OK" "$(tr . , <<<"$fa")%" "$C_RST"
-  artinya "dengan beban yang sama, setelah mode siap ramai aktif di Civo, transaksi yang terlayani ${kali}x lebih banyak dan pelanggan menunggu jauh lebih singkat."
+  printf "  %-22s %14s %s%16s%s\n" "Checkout sukses" "$(ribuan $(( ${rb:-0} - ${gb:-0} )))" "$C_OK" "$(ribuan $(( ${ra:-0} - ${ga:-0} )))" "$C_RST"
+  printf "  %-22s %14s %s%22s%s\n" "Waktu tunggu checkout" "$sb" "$C_OK" "$sa" "$C_RST"
+  printf "  %-22s %14s %s%16s%s\n\n" "Checkout gagal" "$(tr . , <<<"$fb")%" "$C_OK" "$(tr . , <<<"$fa")%" "$C_RST"
+  if awk -v k="${kali/,/.}" 'BEGIN{exit !(k>=1.2)}'; then
+    artinya "dengan beban yang sama, setelah mode siap ramai aktif di Civo, checkout yang sukses ${kali}x lebih banyak dan pelanggan menunggu jauh lebih singkat."
+  else
+    artinya "dengan beban yang sama, setelah mode siap ramai aktif di Civo, pelanggan menunggu jauh lebih singkat dan transaksi gagal berkurang."
+  fi
 }
 
 load() {
   use_kcfg
   local n=5 label="SEBELUM"
   if kubectl -n $NS get hpa nusakas-api >/dev/null 2>&1; then n=7; label="SESUDAH"; fi
-  step "$n" "Uji jam makan siang: ratusan outlet ramai bersamaan" "Simulasi dijalankan dari dalam cluster Civo Jakarta (data simulasi)"
-  [[ "$AWAM" == 1 ]] || say "Simulasi jam makan siang: 500 outlet checkout bersamaan, k6 dari dalam cluster JKT1 (profil: $PROFILE)"
+  step "$n" "Uji jam sibuk: $(profil_desc)" "Simulasi dijalankan dari dalam cluster Civo Jakarta (data simulasi)"
+  [[ "$AWAM" == 1 ]] || say "Load test k6 dari dalam cluster JKT1: profil $PROFILE ($(profil_desc))"
   if [[ "$AWAM" == 1 ]]; then
     kubectl -n $NS delete job nusakas-lunch-rush --ignore-not-found --wait=true >/dev/null 2>&1 || true
   else
     run "kubectl -n $NS delete job nusakas-lunch-rush --ignore-not-found"
   fi
-  if [[ "$PROFILE" == quick ]]; then
+  if [[ "$PROFILE" == "$JOB_DEFAULT_PROFILE" ]]; then
     run "kubectl apply -k k6"
   else
     run "kubectl -n $NS create configmap nusakas-k6-script --from-file=k6/lunch-rush.js --dry-run=client -o yaml | kubectl apply -f -"
-    run "sed 's/value: quick/value: $PROFILE/' k6/job.yaml | kubectl -n $NS apply -f -"
+    run "sed 's/value: $JOB_DEFAULT_PROFILE/value: $PROFILE/' k6/job.yaml | kubectl -n $NS apply -f -"
   fi
   if [[ "$AWAM" == 1 ]]; then
-    artinya "ratusan outlet virtual mulai bertransaksi bersamaan, seperti jam makan siang."
+    artinya "transaksi simulasi mulai masuk ke aplikasi kasir: $(profil_desc)."
     say "Pantau kesibukan kasir selama simulasi"
   else
     say "Memantau pod, HPA, dan progres k6 selama load test"

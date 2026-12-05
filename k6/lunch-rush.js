@@ -1,36 +1,55 @@
-// Simulasi "jam makan siang": ratusan outlet melakukan checkout bersamaan.
-// Profil: PROFILE=smoke | quick (default, ±3 menit) | lunch (±7 menit) | peak
-// Jalankan lokal:  k6 run -e BASE_URL=http://<IP-LB> k6/lunch-rush.js
+// Simulasi jam sibuk platform POS NusaKas (data simulasi).
+//
+// Profil berbasis TRANSAKSI PER DETIK (1 iterasi = 1 checkout), dipakai untuk video:
+//   normal  : ±5 checkout/detik   — jam sibuk vendor ±10.000 transaksi/hari
+//   ramai   : ±30 checkout/detik  — jam sibuk vendor besar / ratusan outlet ramai
+//   promo   : ±90 checkout/detik  — lonjakan promo (12.12, gajian), ribuan outlet
+//   jenjang : 5 → 30 → 90 checkout/detik dalam satu uji (default, ±4 menit)
+// Profil lama berbasis jumlah VU (outlet virtual): smoke | quick | lunch | peak
+//
+// Jalankan lokal:  k6 run -e BASE_URL=http://<IP-LB> -e PROFILE=jenjang k6/lunch-rush.js
 // Jalankan di cluster: kubectl apply -k k6   (lihat README)
 import http from "k6/http";
 import { check, sleep } from "k6";
 
 const BASE = __ENV.BASE_URL || "http://nusakas-api.nusakas.svc.cluster.local";
-const PROFILE = __ENV.PROFILE || "quick";
+const PROFILE = __ENV.PROFILE || "jenjang";
 
-const profiles = {
-  smoke: [{ duration: "30s", target: 10 }],
-  quick: [
-    { duration: "30s", target: 120 },
-    { duration: "30s", target: 250 },
-    { duration: "90s", target: 250 },
-    { duration: "20s", target: 0 },
-  ],
-  lunch: [
-    { duration: "1m", target: 100 },  // outlet mulai ramai
-    { duration: "2m", target: 250 },  // jam 12.00
-    { duration: "3m", target: 250 },  // puncak bertahan
-    { duration: "1m", target: 0 },    // reda
-  ],
-  peak: [
-    { duration: "1m", target: 200 },
-    { duration: "3m", target: 400 },
-    { duration: "1m", target: 0 },
-  ],
+// Profil berbasis laju transaksi (ramping-arrival-rate): target = checkout per detik.
+const rateProfiles = {
+  normal: { peak: 5, stages: [{ duration: "30s", target: 5 }, { duration: "90s", target: 5 }, { duration: "20s", target: 0 }] },
+  ramai: { peak: 30, stages: [{ duration: "30s", target: 30 }, { duration: "90s", target: 30 }, { duration: "20s", target: 0 }] },
+  promo: { peak: 90, stages: [{ duration: "30s", target: 90 }, { duration: "90s", target: 90 }, { duration: "20s", target: 0 }] },
+  jenjang: {
+    peak: 90,
+    stages: [
+      { duration: "20s", target: 5 }, { duration: "40s", target: 5 },    // normal
+      { duration: "20s", target: 30 }, { duration: "40s", target: 30 },  // ramai
+      { duration: "20s", target: 90 }, { duration: "60s", target: 90 },  // promo
+      { duration: "20s", target: 0 },
+    ],
+  },
 };
 
+// Profil lama berbasis jumlah outlet virtual (ramping-vus).
+const vuProfiles = {
+  smoke: [{ duration: "30s", target: 10 }],
+  quick: [{ duration: "30s", target: 120 }, { duration: "30s", target: 250 }, { duration: "90s", target: 250 }, { duration: "20s", target: 0 }],
+  lunch: [{ duration: "1m", target: 100 }, { duration: "2m", target: 250 }, { duration: "3m", target: 250 }, { duration: "1m", target: 0 }],
+  peak: [{ duration: "1m", target: 200 }, { duration: "3m", target: 400 }, { duration: "1m", target: 0 }],
+};
+
+const RATE = rateProfiles[PROFILE];
+const scenario = RATE
+  ? {
+      executor: "ramping-arrival-rate", startRate: 0, timeUnit: "1s", stages: RATE.stages,
+      // VU cukup untuk laju puncak meski respons lambat (timeout 5 dtk + scan QR).
+      preAllocatedVUs: Math.max(20, RATE.peak * 4), maxVUs: Math.max(50, RATE.peak * 9),
+    }
+  : { executor: "ramping-vus", startVUs: 0, stages: vuProfiles[PROFILE] || vuProfiles.quick, gracefulRampDown: "10s" };
+
 export const options = {
-  scenarios: { lunch_rush: { executor: "ramping-vus", startVUs: 0, stages: profiles[PROFILE] || profiles.quick, gracefulRampDown: "10s" } },
+  scenarios: { lunch_rush: scenario },
   thresholds: { "http_req_failed{name:checkout}": ["rate<0.01"], "http_req_duration{name:checkout}": ["p(95)<1000"], "http_reqs{name:checkout}": ["count>=0"] },
   summaryTrendStats: ["avg", "p(90)", "p(95)", "max"],
 };
@@ -60,7 +79,7 @@ export default function () {
     const wh = http.post(`${BASE}/api/payments/webhook`, JSON.stringify({ order_id: id, status: "PAID" }), params("webhook"));
     check(wh, { "webhook 202": (r) => r.status === 202 });
   }
-  sleep(1 + Math.random() * 2); // jeda antar transaksi di satu outlet
+  if (!RATE) sleep(1 + Math.random() * 2); // jeda antar transaksi di satu outlet (profil VU saja)
 }
 
 // Ringkasan ringkas + baris mesin (NUSAKAS_SUMMARY) yang dibaca scripts/demo.sh.
@@ -73,6 +92,7 @@ export function handleSummary(data) {
   const failedRate = val("http_req_failed{name:checkout}", "rate") ?? val("http_req_failed", "rate") ?? 0;
   const failed = val("http_req_failed{name:checkout}", "passes") ?? val("http_req_failed", "passes") ?? 0; // "passes" = gagal
   const checkouts = val("http_reqs{name:checkout}", "count") ?? 0;
+  const checkoutRate = val("http_reqs{name:checkout}", "rate") ?? 0;
   const p95 = val("http_req_duration{name:checkout}", "p(95)") ?? val("http_req_duration", "p(95)") ?? 0;
   const avg = val("http_req_duration{name:checkout}", "avg") ?? 0;
   const checks = val("checks", "rate") ?? 0;
@@ -83,14 +103,15 @@ export function handleSummary(data) {
     if (m[k].thresholds) for (const t in m[k].thresholds) if (!m[k].thresholds[t].ok) thresholdsOk = false;
   }
   const s = {
-    profile: PROFILE, reqs, rps: +rps.toFixed(1), p95_ms: Math.round(p95), avg_ms: Math.round(avg),
+    profile: PROFILE, target_peak_tps: RATE ? RATE.peak : null, checkout_rps: +checkoutRate.toFixed(1), reqs, rps: +rps.toFixed(1), p95_ms: Math.round(p95), avg_ms: Math.round(avg),
     failed, failed_pct: +(failedRate * 100).toFixed(2), checkouts, checks_pct: +(checks * 100).toFixed(2),
     iterations: iters, vus_max: vusMax, thresholds_ok: thresholdsOk,
   };
   const txt = [
     "",
     `NusaKas lunch-rush · profil ${PROFILE}`,
-    `  outlet (VU) puncak : ${vusMax}`,
+    RATE ? `  target puncak      : ${RATE.peak} checkout/detik` : `  outlet (VU) puncak : ${vusMax}`,
+    `  checkout total     : ${checkouts} (rata-rata ${s.checkout_rps}/detik)`,
     `  request total      : ${reqs} (${s.rps}/s)`,
     `  checkout p95       : ${s.p95_ms} ms (rata-rata ${s.avg_ms} ms)`,
     `  checkout gagal     : ${s.failed_pct}% (${failed} dari ${checkouts} checkout)`,

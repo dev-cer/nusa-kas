@@ -22,7 +22,7 @@ kubectl get nodes
 kubectl apply -k k8s/overlays/before
 kubectl -n nusakas get svc nusakas-api -w        # tunggu EXTERNAL-IP, buka http://<IP>/ dan /dashboard
 
-# 4. Load test jam makan siang (catat angka ringkasan k6)
+# 4. Load test jam sibuk 5 → 30 → 90 transaksi/detik (catat angka ringkasan k6)
 kubectl apply -k k6
 kubectl -n nusakas logs -f job/nusakas-lunch-rush
 
@@ -68,7 +68,7 @@ Catatan:
 - **Penyamaran IP** (`MASK_IP=1`, default): setiap digit IP diganti `x` dengan panjang yang sama, sehingga kolom tabel tetap rata. URL akses ditampilkan sebagai `xxx.xxx.xxx.xxx` atau `DEMO_HOST`. Alamat asli disimpan di `~/nusakas-demo/akses.txt`.
 - `connect` mengambil `*kubeconfig*` terbaru dari folder Downloads Windows dan menampilkannya sebagai `~/Downloads/…` (nama user Windows tidak terekam). File kubeconfig yang kosong ditolak dengan pesan yang jelas.
 - `start` dan `clone` meng-clone ulang repo ke `~/nusakas-demo/nusa-kas` di setiap take; segmen berikutnya bekerja di folder itu.
-- Profil k6 default `quick` (±3 menit, puncak 250 outlet virtual). `-i 2` memangkas jeda diam di rekaman sehingga panel pemantauan tetap padat.
+- Profil k6 default `jenjang`: beban naik 5 → 30 → 90 transaksi/detik (±4 menit). Panel pemantauan menandai fase NORMAL, RAMAI, dan PROMO. `-i 2` memangkas jeda diam di rekaman sehingga panel tetap padat.
 - Tempo: `TYPE_SPEED=0.05 PAUSE=2.5` untuk lebih lambat. Putar ulang: `asciinema play casts/01-start.cast`. Konversi ke GIF/MP4 untuk editing dengan [agg](https://github.com/asciinema/agg).
 - File `.cast` menyimpan semua output terminal. Skrip tidak mencetak isi kubeconfig, tetapi tetap periksa sebelum dibagikan. Jangan merekam output segmen `url`.
 
@@ -163,7 +163,7 @@ kubectl -n nusakas get pods,svc -w      # tunggu EXTERNAL-IP pada nusakas-api
 - Buka `http://<EXTERNAL-IP>/` (kasir) dan `http://<EXTERNAL-IP>/dashboard` (owner).
 - Di portal Civo, menu **Load Balancers** menampilkan LB yang dibuat otomatis oleh Service. Bagus untuk direkam.
 
-Jalankan load test jam makan siang (dari dalam cluster, region JKT1):
+Jalankan load test jam sibuk (profil `jenjang`, dari dalam cluster region JKT1):
 ```bash
 kubectl apply -k k6
 kubectl -n nusakas logs -f job/nusakas-lunch-rush
@@ -191,16 +191,22 @@ kubectl -n nusakas rollout status deploy/nusakas-api
 ```
 Kasir tetap bisa checkout selama rollout berkat `maxUnavailable: 0`, readiness probe, graceful shutdown, dan PDB.
 
-### Profil k6
-| Profil | VU puncak | Durasi | Kegunaan |
-|---|---|---|---|
-| `smoke` | 10 | 30 dtk | Cek cepat setelah deploy |
-| `quick` (default) | 250 | ±3 menit | Rekaman video |
-| `lunch` | 250 | ±7 menit | Demo panjang |
-| `peak` | 400 | ±5 menit | Memicu penambahan node |
+### Profil k6 (tingkat beban)
 
-Ganti profil: `PROFILE=lunch bash scripts/demo.sh load`, atau jalankan dari laptop:
-`k6 run -e BASE_URL=http://<EXTERNAL-IP> -e PROFILE=smoke k6/lunch-rush.js`
+Beban dinyatakan dalam **transaksi (checkout) per detik**, supaya angkanya bisa disebut apa adanya di video.
+
+| Profil | Laju checkout | Gambaran bisnis | Durasi |
+|---|---|---|---|
+| `normal` | ±5/detik | Jam sibuk vendor POS dengan ±10.000 transaksi/hari | ±2,5 menit |
+| `ramai` | ±30/detik | Jam sibuk vendor besar / ratusan outlet ramai | ±2,5 menit |
+| `promo` | ±90/detik | Lonjakan promo (gajian, 12.12), 18x jam sibuk biasa | ±2,5 menit |
+| **`jenjang`** (default) | 5 → 30 → 90/detik | Hari biasa sampai promo dalam satu uji | ±4 menit |
+| `smoke`, `quick`, `lunch`, `peak` | berbasis jumlah outlet virtual | Profil lama | — |
+
+Hitungan acuan: 10.000 transaksi/hari = rata-rata 0,12 transaksi/detik. 5 transaksi/detik adalah lonjakan sesaat di jam sibuk (asumsi konservatif).
+
+Ganti profil: `PROFILE=promo bash scripts/demo.sh load`, atau dari laptop:
+`k6 run -e BASE_URL=http://<EXTERNAL-IP> -e PROFILE=normal k6/lunch-rush.js`
 
 ## 4. Konfigurasi (env)
 
